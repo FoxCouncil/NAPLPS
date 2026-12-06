@@ -380,7 +380,7 @@
 				Padding="6"
 				IsVisible="{Binding IsEditorMode}">
 			<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
-				<StackPanel Orientation="Vertical" Spacing="4" HorizontalAlignment="Stretch">
+				<StackPanel Name="SidePanelSections" Orientation="Vertical" Spacing="4" HorizontalAlignment="Stretch">
 					<StackPanel.Styles>
 						<!-- Make every Expander in the Properties panel fill the panel width
 						     and stretch its content (StackPanel) edge-to-edge. The default
@@ -395,10 +395,19 @@
 						</Style>
 					</StackPanel.Styles>
 
+					<!-- Finish / Cancel for an open polygon or arc. Shown only while one is being
+					     drawn: a finger or a stylus has no right-click and no Enter or Esc key. -->
+					<Expander Name="ShapeInProgressSection" Header="{Binding ActiveToolName}" IsExpanded="True" IsVisible="{Binding IsShapeInProgress}">
+						<StackPanel Orientation="Vertical" Spacing="4" Margin="4">
+							<Button Content="Finish" Command="{Binding FinishPolygonCommand}" HorizontalAlignment="Stretch" ToolTip.Tip="Close the polygon (Enter)" IsVisible="{Binding IsPolygonInProgress}"/>
+							<Button Content="Cancel" Command="{Binding CancelPolygonCommand}" HorizontalAlignment="Stretch" ToolTip.Tip="Discard the shape (Esc)"/>
+						</StackPanel>
+					</Expander>
+
 					<!-- Context-sensitive command inspector. Visible only when the user has
 					     clicked a command in the canvas; shows the selected command's name,
 					     opcode, raw operand bytes, and a type-specific decoded summary. -->
-					<Expander Header="Selection" IsExpanded="True" IsVisible="{Binding IsCommandSelected}">
+					<Expander Name="SelectionSection" Header="Selection" IsExpanded="True" IsVisible="{Binding IsCommandSelected}">
 						<StackPanel Orientation="Vertical" Spacing="2" Margin="4">
 							<TextBlock FontSize="11" Opacity="0.85">
 								<Run Text="Cmd #"/><Run Text="{Binding SelectedCommandIndex}"/>
@@ -469,7 +478,7 @@
 						</StackPanel>
 					</Expander>
 
-					<Expander Header="Palette" IsExpanded="True">
+					<Expander Name="PaletteSection" Header="Palette" IsExpanded="True">
 						<StackPanel Orientation="Vertical" Spacing="2" Margin="4">
 							<TextBlock Text="Foreground Index:" FontSize="11"/>
 							<NumericUpDown Value="{Binding EditorForegroundIndex}" Minimum="0" Maximum="15" FormatString="0" HorizontalAlignment="Stretch"/>
@@ -478,7 +487,7 @@
 						</StackPanel>
 					</Expander>
 
-					<Expander Header="Text Attributes"
+					<Expander Name="TextAttributesSection" Header="Text Attributes"
 							  IsExpanded="True"
 							  DataContext="{Binding TextToolInstance}">
 						<StackPanel Orientation="Vertical" Spacing="4" Margin="4">
@@ -591,13 +600,18 @@
 						</StackPanel>
 					</Expander>
 
-					<Expander Header="Line / Texture" IsExpanded="False">
+					<Expander Name="LineTextureSection" Header="Line / Texture" IsExpanded="False">
 						<StackPanel Orientation="Vertical" Spacing="4" Margin="4">
+							<!-- The pen is the NAPLPS logical pel (X3.110 5.3.2.2.6): a square of this
+							     many 1/256ths of the screen width, swept along every line. The dot
+							     and the dash of a line pattern are measured in it. -->
+							<TextBlock Text="Pen size (1/256):" FontSize="11"/>
+							<NumericUpDown Name="PenSizeField" Value="{Binding PenSize}" Minimum="0" Maximum="16" Increment="1" FormatString="0" HorizontalAlignment="Stretch"/>
 							<TextBlock Text="Line pattern:" FontSize="11"/>
 							<ComboBox SelectedIndex="{Binding LineTextureIndex}" HorizontalAlignment="Stretch">
 								<ComboBoxItem>Solid</ComboBoxItem>
-								<ComboBoxItem>Dashed</ComboBoxItem>
 								<ComboBoxItem>Dotted</ComboBoxItem>
+								<ComboBoxItem>Dashed</ComboBoxItem>
 								<ComboBoxItem>Dot-dash</ComboBoxItem>
 							</ComboBox>
 							<CheckBox Content="Highlight" IsChecked="{Binding LineHighlight}" ToolTip.Tip="Render lines in high-intensity / accent color"/>
@@ -699,6 +713,13 @@
 				<Canvas Name="EditorOverlay" Background="Transparent"
 						IsVisible="{Binding IsEditorMode}"/>
 				</Grid>
+
+				<!-- Invisible focus target that opens the on-screen keyboard for the Text tool
+				     on touch devices. See MainView.SummonSoftKeyboard. -->
+				<TextBox Name="SoftKeyboardProxy" Width="1" Height="1" Opacity="0"
+						 IsHitTestVisible="False" IsTabStop="False"
+						 HorizontalAlignment="Left" VerticalAlignment="Top"
+						 TextInputOptions.AutoCapitalization="False"/>
 			</Grid>
 
 			<!-- Splitter -->

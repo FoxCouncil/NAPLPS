@@ -20,6 +20,9 @@ public class FillTool : EditorToolBase
     /// <summary>The NaplpsFormat to hit-test against. Set by the ViewModel on tool activation.</summary>
     public NaplpsFormat? Format { get; set; }
 
+    /// <summary>Leaves commands out: those on hidden or locked layers. Null = everything.</summary>
+    public Func<NaplpsSequence, bool>? Selectable { get; set; }
+
     public override void OnPointerPressed(float normX, float normY, bool isRightButton)
     {
         StartX = normX;
@@ -41,7 +44,7 @@ public class FillTool : EditorToolBase
             return [];
         }
 
-        var hit = CommandHitTester.HitTest(Format, normX, normY);
+        var hit = CommandHitTester.HitTest(Format, normX, normY, include: Selectable);
 
         if (hit < 0)
         {
@@ -52,6 +55,12 @@ public class FillTool : EditorToolBase
         var src = target.Command;
         var penAtTarget = target.State.Pen;
 
+        // The outline was coded at the coordinate width in force where it sits in the stream.
+        // The filled copy goes on the end, where the width can differ, so recode when it does.
+        int sourceWidth = Math.Max(1, (int)target.State.MultiByteValue);
+        NaplpsOperands Copy() => sourceWidth == MultiByteValue ? new NaplpsOperands(src.Operands) : Recode(src.Operands, sourceWidth, MultiByteValue);
+        (byte opcode, NaplpsOperands operands) PenToTarget() => NaplpsCommandBuilder.BuildPointSetAbsolute(penAtTarget.X, penAtTarget.Y, MultiByteValue);
+
         var commands = new List<(byte opcode, NaplpsOperands operands)>();
 
         // Non-Set outlined shapes need an explicit PointSetAbsolute to anchor the fill at
@@ -61,45 +70,59 @@ public class FillTool : EditorToolBase
         {
             case RectangleOutlinedCommand:
             {
-                commands.Add(NaplpsCommandBuilder.BuildPointSetAbsolute(penAtTarget.X, penAtTarget.Y));
-                commands.Add((NaplpsCommandBuilder.OpRectangleFilled, new NaplpsOperands(src.Operands)));
+                commands.Add(PenToTarget());
+                commands.Add((NaplpsCommandBuilder.OpRectangleFilled, Copy()));
                 break;
             }
 
             case RectangleSetOutlinedCommand:
             {
-                commands.Add((NaplpsCommandBuilder.OpRectangleSetFilled, new NaplpsOperands(src.Operands)));
+                commands.Add((NaplpsCommandBuilder.OpRectangleSetFilled, Copy()));
                 break;
             }
 
             case PolygonOutlinedCommand:
             {
-                commands.Add(NaplpsCommandBuilder.BuildPointSetAbsolute(penAtTarget.X, penAtTarget.Y));
-                commands.Add((NaplpsCommandBuilder.OpPolygonFilled, new NaplpsOperands(src.Operands)));
+                commands.Add(PenToTarget());
+                commands.Add((NaplpsCommandBuilder.OpPolygonFilled, Copy()));
                 break;
             }
 
             case PolygonSetOutlinedCommand:
             {
-                commands.Add((NaplpsCommandBuilder.OpPolygonSetFilled, new NaplpsOperands(src.Operands)));
+                commands.Add((NaplpsCommandBuilder.OpPolygonSetFilled, Copy()));
                 break;
             }
 
             case ArcOutlinedCommand:
             {
-                commands.Add(NaplpsCommandBuilder.BuildPointSetAbsolute(penAtTarget.X, penAtTarget.Y));
-                commands.Add((NaplpsCommandBuilder.OpArcFilled, new NaplpsOperands(src.Operands)));
+                commands.Add(PenToTarget());
+                commands.Add((NaplpsCommandBuilder.OpArcFilled, Copy()));
                 break;
             }
 
             case ArcSetOutlinedCommand:
             {
-                commands.Add((NaplpsCommandBuilder.OpArcSetFilled, new NaplpsOperands(src.Operands)));
+                commands.Add((NaplpsCommandBuilder.OpArcSetFilled, Copy()));
                 break;
             }
         }
 
         return commands;
+    }
+
+    /// <summary>Decode coordinates of one width and code them again at another.</summary>
+    private static NaplpsOperands Recode(NaplpsOperands operands, int fromWidth, int toWidth)
+    {
+        var result = new NaplpsOperands();
+
+        for (int offset = 0; offset < operands.Count; offset += fromWidth)
+        {
+            var (x, y) = NaplpsEncoder.DecodeVertex2D(operands, offset, fromWidth);
+            result.AddRange(NaplpsEncoder.EncodeVertex2D(x, y, toWidth));
+        }
+
+        return result;
     }
 
     public override ToolPreview? GetPreview()
@@ -110,7 +133,7 @@ public class FillTool : EditorToolBase
             return null;
         }
 
-        var hit = CommandHitTester.HitTest(Format, CurrentX, CurrentY);
+        var hit = CommandHitTester.HitTest(Format, CurrentX, CurrentY, include: Selectable);
 
         if (hit < 0)
         {

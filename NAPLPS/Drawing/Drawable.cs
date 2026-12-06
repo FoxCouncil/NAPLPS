@@ -109,14 +109,18 @@ public class Drawable
         var drawingCommand = (GeometricDrawingCommandBase)_baseCommand;
         var logicalPel = drawingCommand.LogicalPel;
 
-        // The logical pel maps ISOTROPICALLY to device pixels at the X (width) scale on BOTH axes.
-        // Position mapping keeps the Prodigy DisplayRatio (vertical shrink), but the pel SIZE does
-        // NOT: verified pixel-exact against the reference render, a 1/256 pel -> round(2.5)=3 px and a
-        // 3/256 pel -> round(7.5)=8 px in BOTH X and Y. Applying the 0.80 vertical shrink to the pel
-        // height (the old ConvertNormalizedToScreenScale path) lost 1 px whenever logPel.Y*640 landed
-        // on a half-integer (e.g. 3/256 -> 7.03 -> 7 instead of 8), thinning every stroke's top edge.
+        // Prodigy: each side of the pel at its own device scale, rounded to the nearest pixel,
+        // halves up. Measured on the Microstar MVDI decoder the Prodigy client drew with (its
+        // stand-alone viewer, 640 by 480; solid lines, points and rectangles; pels of 1 to 7
+        // in 256, at twelve heights each): a pel of n/256 is 3, 5, 8, 10, 13, 15, 18 pixels
+        // wide (n x 2.5) and 2, 5, 7, 10, 12, 14, 17 rows high (n x 2.4), wherever it is drawn.
+        // The unit screen is 640 pixels across and 614.4 rows up (480 rows show 200/256 of it).
+        //
+        // Other systems: both sides at the width scale, as before. Not measured on a device.
         int pelX = (int)Math.Floor(Math.Abs(logicalPel.X) * size.Width + 0.5);
-        int pelY = (int)Math.Floor(Math.Abs(logicalPel.Y) * size.Width + 0.5);
+        int pelY = Options.AuthenticGeometry
+            ? (int)Math.Floor(Math.Abs(logicalPel.Y) / NaplpsUtils.DisplayRatio * size.Height + 0.5)
+            : (int)Math.Floor(Math.Abs(logicalPel.Y) * size.Width + 0.5);
 
         return new System.Drawing.Point(Math.Max(1, pelX), Math.Max(1, pelY));
     }
@@ -303,9 +307,9 @@ public class Drawable
     }
 
     /// <summary>
-    /// Authentic pel for dotted/dashed line texture: the pel footprint with BOTH axes scaled by
-    /// the render width (the reference render's convention, e.g. an isotropic 1/256 pel -> 3x3),
-    /// plus the per-axis dash units. Offsets follow the sign of the logical pel. Callers stepping
+    /// The pel that is stamped along a dotted or dashed stroke, in device pixels, and the
+    /// per-axis dash units. It is the pel of <see cref="GetScaledLogicalPel"/>: on Prodigy
+    /// each side at its own device scale (a 1/256 pel is 3 pixels wide and 2 rows high). Offsets follow the sign of the logical pel. Callers stepping
     /// a dash counter along a stroke use the unit for the stroke's dominant axis - TL80TB10's
     /// venetian beams (a 255/256 x 1/256 pel swept a short way vertically) stamp the full-width
     /// flat pel every |pel.Y| rows on the device, producing 3-on/3-off stripes, not a square stamp.
@@ -314,13 +318,91 @@ public class Drawable
     internal (int ox0, int ox1, int oy0, int oy1, int pelX, int pelY) GetDashPel(Size size)
     {
         var lp = ((GeometricDrawingCommandBase)_baseCommand).LogicalPel;
+        // The same pel as GetScaledLogicalPel: on Prodigy its height is at the vertical scale.
         int px = Math.Max(1, (int)MathF.Round(Math.Abs(lp.X) * size.Width, MidpointRounding.AwayFromZero));
-        int py = Math.Max(1, (int)MathF.Round(Math.Abs(lp.Y) * size.Width, MidpointRounding.AwayFromZero));
+        int py = Math.Max(1, (int)MathF.Round(Options.AuthenticGeometry ? Math.Abs(lp.Y) / NaplpsUtils.DisplayRatio * size.Height : Math.Abs(lp.Y) * size.Width, MidpointRounding.AwayFromZero));
         int ox0 = lp.X >= 0 ? 0 : -px;
         int ox1 = lp.X >= 0 ? px : 0;
         int oy0 = lp.Y >= 0 ? -py : 0;
         int oy1 = lp.Y >= 0 ? 0 : py;
         return (ox0, ox1, oy0, oy1, px, py);
+    }
+
+    /// <summary>
+    /// X3.110 5.3.2.4.2, Note: "If logical pel size dx = 0, all nonvertical lines are solid. If
+    /// logical pel size dy = 0, all nonhorizontal lines are solid." The dot is as wide as the
+    /// pel, so a pel of no width leaves no room for a gap along a line that runs sideways.
+    /// False when the line from <paramref name="a"/> to <paramref name="b"/> is drawn solid
+    /// for that reason, whatever the line texture.
+    /// </summary>
+    internal bool TakesLineTexture(SixLabors.ImageSharp.PointF a, SixLabors.ImageSharp.PointF b)
+    {
+        var lp = ((GeometricDrawingCommandBase)_baseCommand).LogicalPel;
+        bool vertical = MathF.Round(a.X) == MathF.Round(b.X);
+        bool horizontal = MathF.Round(a.Y) == MathF.Round(b.Y);
+
+        if (lp.X == 0 && !vertical)
+        {
+            return false;
+        }
+
+        if (lp.Y == 0 && !horizontal)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Draw the lines of a LINE, a LINE SET or one step of an INCREMENTAL LINE in a dotted or
+    /// dashed line texture.
+    ///
+    /// X3.110 5.3.2.4.2 leaves the algorithm to the implementation and fixes three things: the
+    /// dot, dash and gap sizes in logical pels; "all end points of lines ... must be plotted
+    /// regardless of the line texture used"; and the Note that makes a line solid where the
+    /// pel has no size along it (see <see cref="TakesLineTexture"/>).
+    ///
+    /// The rest follows the Microstar MVDI decoder, which is what the Prodigy client drew
+    /// with. Measured on its stand-alone viewer at 640x480: every line between two points is
+    /// drawn on its own, with the pattern starting again at each one; the pattern runs from
+    /// the lower end of the line to the upper end, and a level line keeps its direction; the
+    /// pel is stamped once every pel-length of travel along the longer axis; the far end is
+    /// stamped as well.
+    /// <paramref name="asSet"/>: the points are pairs, one separate line each.
+    /// </summary>
+    internal void PlotTexturedStrokes(Image<Rgba32> image, IReadOnlyList<SixLabors.ImageSharp.PointF> points, bool asSet, int[] pelPattern, ISColor color, ISColor? gapColor, Size size)
+    {
+        var (ox0, ox1, oy0, oy1, pelX, pelY) = GetDashPel(size);
+        var (dxMin, dxMax, dyMin, dyMax) = GetPelOffsets(size);
+
+        for (int i = 0; i + 1 < points.Count; i += asSet ? 2 : 1)
+        {
+            var a = points[i];
+            var b = points[i + 1];
+
+            if (!TakesLineTexture(a, b))
+            {
+                if (Options.AuthenticGeometry)
+                {
+                    DrawableLine.PlotSweptPelLine(image, a, b, dxMin, dxMax, dyMin, dyMax, color);
+                }
+                else
+                {
+                    FillShape(image, DrawableLine.ConvexHullOfSweptPel(a, b, dxMin, dxMax, dyMin, dyMax), color);
+                }
+
+                continue;
+            }
+
+            // Screen rows count downward: the lower end of the line has the larger row.
+            bool upsideDown = MathF.Round(b.Y) > MathF.Round(a.Y);
+            SixLabors.ImageSharp.PointF[] line = upsideDown ? [b, a] : [a, b];
+            SixLabors.ImageSharp.PointF[] farEnd = [line[1], line[1]];
+
+            DrawableLine.PlotDashedPolyline(image, line, asSet: false, ox0, ox1, oy0, oy1, DashUnitForStroke(line, pelX, pelY), pelPattern, color, gapColor);
+            DrawableLine.PlotDashedPolyline(image, farEnd, asSet: false, ox0, ox1, oy0, oy1, 1, pelPattern, color);
+        }
     }
 
     /// <summary>
@@ -426,11 +508,22 @@ public class Drawable
         var fillableCommand = (GeometricDrawingCommandBase)_baseCommand;
         var lineTexture = fillableCommand.Texture.LineTexture;
 
-        // ANSI X3.110 line texture patterns are defined in terms of logical pel size:
+        // ANSI X3.110 5.3.2.4.2 line texture patterns are defined in terms of logical pel size:
         // - Dot: 1 pel on, 1 pel off
-        // - Dash: 3 pels on, 1 pel off
+        // - Dash: 3 pels on, 3 pels off ("the width (length) of the dash and the inter-dash
+        //   spacing are equal to three times the width of the logical pel")
         // - Dot-Dash: 1 pel on, 1 pel off, 3 pels on, 1 pel off
         // PatternPen multiplies each entry by the pen width (which is the pel size).
+        //
+        // The Microstar MVDI decoder that the Prodigy client drew with does the same: measured
+        // on its viewer, a dash is 3 pels on and 3 off, and a pel of no size draws solid lines.
+
+        // Note to 5.3.2.4.2: with a logical pel of no width and no height every line is solid.
+        if (fillableCommand.LogicalPel.X == 0 && fillableCommand.LogicalPel.Y == 0)
+        {
+            return Pens.Solid(color, penWidth);
+        }
+
         switch (lineTexture)
         {
             case NaplpsTexture.LineTextures.Dotted:
@@ -440,7 +533,7 @@ public class Drawable
 
             case NaplpsTexture.LineTextures.Dashed:
             {
-                return new PatternPen(color, penWidth, new float[] { 3f, 1f });
+                return new PatternPen(color, penWidth, new float[] { 3f, 3f });
             }
 
             case NaplpsTexture.LineTextures.DottedDashed:

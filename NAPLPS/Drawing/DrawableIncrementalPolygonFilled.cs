@@ -7,8 +7,8 @@ using PointF = SixLabors.ImageSharp.PointF;
 namespace NAPLPS.Drawing;
 
 /// <summary>
-/// Renders INCREMENTAL POLY FILLED commands.
-/// Similar to incremental line but the shape is filled.
+/// Renders INCREMENTAL POLYGON (Filled): the same outline an INCREMENTAL LINE would trace,
+/// closed on its start point and filled (X3.110 5.3.3.6.5).
 /// </summary>
 public class DrawableIncrementalPolygonFilled : Drawable, IDrawable
 {
@@ -32,64 +32,34 @@ public class DrawableIncrementalPolygonFilled : Drawable, IDrawable
             return;
         }
 
-        // Get starting position from current pen + offset
-        var startPos = state.Pen;
-        startPos.X += _command.StartOffset.X;
-        startPos.Y += _command.StartOffset.Y;
+        // The outline starts at the drawing point itself: the command's first operand is the
+        // step size, not an offset. Walk in normalized space and map every vertex on its own,
+        // so per-step pixel rounding cannot add up (see DrawableIncrementalLine).
+        float x = state.Pen.X;
+        float y = state.Pen.Y;
 
-        var startPoint = ConvertNormalizedToPoint(size, startPos.X, startPos.Y);
-        float currentX = startPoint.X;
-        float currentY = startPoint.Y;
-
-        // Get logical pel size for scaling motion deltas
-        var (pelWidth, pelHeight) = ConvertNormalizedToScreenScale(size, state.LogicalPel.X, state.LogicalPel.Y);
-        pelWidth = Math.Max(1, Math.Abs(pelWidth));
-        pelHeight = Math.Max(1, Math.Abs(pelHeight));
-
-        // Build the polygon points
-        var points = new List<PointF> { new PointF(currentX, currentY) };
-        float lastKnownX = currentX;
-        float lastKnownY = currentY;
+        var first = ConvertNormalizedToPoint(size, x, y);
+        var points = new List<PointF> { new PointF(first.X, first.Y) };
 
         foreach (var segment in _command.Segments)
         {
-            if (segment.ReturnToLastKnown)
+            x += segment.Dx;
+            y += segment.Dy;
+
+            var mapped = ConvertNormalizedToPoint(size, x, y);
+            var point = new PointF(mapped.X, mapped.Y);
+
+            // Steps smaller than a pixel land on the vertex before them.
+            if (point != points[^1])
             {
-                // Return to last known position before continuing
-                currentX = lastKnownX;
-                currentY = lastKnownY;
-                points.Add(new PointF(currentX, currentY));
+                points.Add(point);
             }
-
-            // Calculate the next point
-            float dx = segment.HasDx ? segment.Dx * pelWidth : 0;
-            float dy = segment.HasDy ? segment.Dy * pelHeight : 0;
-
-            float nextX = currentX + dx;
-            float nextY = currentY - dy;
-
-            points.Add(new PointF(nextX, nextY));
-
-            // Update last known position when drawing
-            if (segment.Draw)
-            {
-                lastKnownX = nextX;
-                lastKnownY = nextY;
-            }
-
-            currentX = nextX;
-            currentY = nextY;
         }
 
-        // Close the polygon by returning to start if needed
-        if (points.Count > 2)
+        // X3.110 5.3.3.6.5 (3): the final drawing point is implicitly the initial one.
+        if (points.Count > 2 && points[^1] != points[0])
         {
-            var firstPoint = points[0];
-            var lastPoint = points[^1];
-            if (Math.Abs(firstPoint.X - lastPoint.X) > 1 || Math.Abs(firstPoint.Y - lastPoint.Y) > 1)
-            {
-                points.Add(firstPoint);
-            }
+            points.Add(points[0]);
         }
 
         if (points.Count < 3)
@@ -113,9 +83,7 @@ public class DrawableIncrementalPolygonFilled : Drawable, IDrawable
             ctx.Draw(fillOptions, pen, polygon);
         });
 
-        // Update pen position
-        var (normX, normY) = ConvertScreenToNormalizedF(size, currentX, currentY);
-        state.Pen = new Vector3(normX, normY, 0);
+        // No pen write-back: `state` is this command's own snapshot, reused on every redraw.
     }
 
     // Uses centralized NaplpsUtils.ConvertScreenToNormalizedF

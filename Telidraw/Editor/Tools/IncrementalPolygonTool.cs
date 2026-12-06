@@ -35,7 +35,7 @@ public class IncrementalPolygonTool : EditorToolBase
         var last = _samples[^1];
         float dx = normX - last.X;
         float dy = normY - last.Y;
-        if (dx * dx + dy * dy < 0.0001f) { return; }
+        if (dx * dx + dy * dy < IncrementalLineTool.MinSampleDistanceSquared) { return; }
 
         _samples.Add((normX, normY));
         CurrentX = normX;
@@ -47,15 +47,22 @@ public class IncrementalPolygonTool : EditorToolBase
         IsDragging = false;
         if (_samples.Count < 3) { return []; }
 
-        var result = new List<(byte, NaplpsOperands)>
+        // The outline starts where the pen will really be once POINT SET is coded.
+        _samples[0] = (Snap(_samples[0].X), Snap(_samples[0].Y));
+
+        var codes = IncrementalLineTool.BuildMotionCodesFromSamples(_samples, MultiByteValue, out float stepDx, out float stepDy);
+
+        // Fewer than two steps cannot enclose an area.
+        if (codes.Length < 2)
         {
-            NaplpsCommandBuilder.BuildPointSetAbsolute(_samples[0].X, _samples[0].Y),
-        };
+            return [];
+        }
 
-        var codes = IncrementalLineTool.BuildMotionCodesFromSamples(_samples, out float stepDx, out float stepDy);
-        result.Add(NaplpsCommandBuilder.BuildIncrementalPolygonFilled(stepDx, stepDy, codes));
-
-        return result;
+        return
+        [
+            NaplpsCommandBuilder.BuildPointSetAbsolute(_samples[0].X, _samples[0].Y, MultiByteValue),
+            NaplpsCommandBuilder.BuildIncrementalPolygonFilled(stepDx, stepDy, codes, MultiByteValue),
+        ];
     }
 
     public override ToolPreview? GetPreview()
@@ -74,5 +81,11 @@ public class IncrementalPolygonTool : EditorToolBase
     {
         _samples.Clear();
         base.Reset();
+    }
+
+    public override void AbortGesture()
+    {
+        _samples.Clear();
+        base.AbortGesture();
     }
 }

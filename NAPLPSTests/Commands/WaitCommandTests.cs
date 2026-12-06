@@ -25,6 +25,29 @@ public class WaitCommandTests
         Assert.IsTrue(command.IsValid);
     }
 
+    /// <summary>In an 8-bit stream the same fixed format byte arrives as 13/12 (0xDC). Every
+    /// Prodigy page is coded that way.</summary>
+    [TestMethod]
+    public void ValidFixedByte_InAnEightBitStream_MarksValid()
+    {
+        var command = new WaitCommand(new(), 0xBD, new NaplpsOperands([0xDC, 0xD9]));
+
+        Assert.IsTrue(command.IsValid);
+        Assert.AreEqual(25, command.WaitTime);
+    }
+
+    /// <summary>"If any additional data bytes follow, they are treated as additional periods
+    /// of waiting time."</summary>
+    [TestMethod]
+    public void AdditionalBytes_InAnEightBitStream_AreAdditionalPeriods()
+    {
+        var command = new WaitCommand(new(), 0xBD, new NaplpsOperands([0xDC, 0xFF, 0xDE]));
+
+        Assert.IsTrue(command.IsValid);
+        Assert.AreEqual(63, command.WaitTime);
+        CollectionAssert.AreEqual(new byte[] { 30 }, command.WaitTimes);
+    }
+
     [TestMethod]
     public void TooFewOperands_MarksInvalid()
     {

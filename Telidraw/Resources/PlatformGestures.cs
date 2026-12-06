@@ -10,7 +10,8 @@ public sealed record PlatformGestureSet(
     KeyGesture Save,
     KeyGesture SaveAs)
 {
-    public static PlatformGestureSet Current { get; } = ForPlatform(OperatingSystem.IsMacOS());
+    // An iPad's hardware keyboard has a Command key and iPadOS apps use it, like a Mac.
+    public static PlatformGestureSet Current { get; } = ForPlatform(OperatingSystem.IsMacOS() || OperatingSystem.IsIOS() || OperatingSystem.IsMacCatalyst());
 
     public static PlatformGestureSet ForPlatform(bool isMacOS) => isMacOS
         ? new PlatformGestureSet(

@@ -196,20 +196,89 @@ public class IncrementalPointTests
     }
 
     [TestMethod]
-    public void FieldSyncsTheDrawingPoint()
+    [DataRow(NaplpsSystemType.NAPLPS)]
+    [DataRow(NaplpsSystemType.Prodigy)]
+    public void FieldSetsTheDrawingPointToItsOrigin(NaplpsSystemType systemType)
     {
-        // 5.3.3.6.2 sets the drawing point itself; INCREMENTAL POINT rasters from it, so a
-        // stale drawing point would skew the whole bitmap.
-        var state = new NaplpsState { MultiByteValue = 3 };
+        // 5.3.3.6.2: "The drawing point is set to the origin of the field after FIELD has
+        // been executed." INCREMENTAL POINT rasters from it, so any other place skews the
+        // whole bitmap. This holds for every system; where the TEXT CURSOR goes is another
+        // matter (the origin for Prodigy, the top edge for the others).
+        var state = new NaplpsState { MultiByteValue = 3, SystemType = systemType };
         state.DrawingPoint = new Vector3(0.9f, 0.9f, 0);
 
-        new IncrementalFieldCommand(state, 0xB8, new NaplpsOperands(
+        var field = new IncrementalFieldCommand(state, 0xB8, new NaplpsOperands(
         [
             0xCA, 0xD4, 0xC0,
             0xD2, 0xC6, 0xC0
         ]));
 
-        Assert.AreEqual(state.Pen.X, state.DrawingPoint.X, 1e-6f, "drawing point must follow the FIELD cursor");
-        Assert.AreEqual(state.Pen.Y, state.DrawingPoint.Y, 1e-6f, "drawing point must follow the FIELD cursor");
+        Assert.AreEqual(field.Origin.X, state.DrawingPoint.X, 1e-6f, "drawing point X");
+        Assert.AreEqual(field.Origin.Y, state.DrawingPoint.Y, 1e-6f, "drawing point Y");
+
+        if (systemType == NaplpsSystemType.Prodigy)
+        {
+            Assert.AreEqual(field.Origin.Y, state.Pen.Y, 1e-6f, "the Prodigy text cursor goes to the origin too");
+        }
+        else
+        {
+            Assert.AreEqual(field.Origin.Y + MathF.Abs(field.Dimensions.Y), state.Pen.Y, 1e-6f, "the text cursor of the other systems goes to the top edge");
+        }
+    }
+
+    [TestMethod]
+    public void PointSet_PlacesTheRaster()
+    {
+        // 5.3.3.6.3 step 1: "The operation starts at the current drawing point", and a
+        // geometric primitive moves the drawing point (5.3.2.3.7).
+        var format = NaplpsFormat.New();
+        var domain = NaplpsCommandBuilder.BuildDomain(1, 3, 2, new Vector3(1 / 64f, 1 / 64f, 0));
+        format.AddCommand(domain.opcode, domain.operands);
+        var point = NaplpsCommandBuilder.BuildPointSetAbsolute(0.5f, 0.25f);
+        format.AddCommand(point.opcode, point.operands);
+        // Six one-bit pels: one whole string byte, so no bit is left over.
+        var raster = NaplpsCommandBuilder.BuildIncrementalPoint(1, [1, 0, 1, 1, 0, 1]);
+        format.AddCommand(raster.opcode, raster.operands);
+
+        foreach (var stream in new[] { format, NaplpsFormat.FromBytes(format.ToBytes()) })
+        {
+            var decoded = (IncrementalPointCommand)stream.Commands[^1].Command;
+
+            Assert.HasCount(6, decoded.Deposits);
+            Assert.AreEqual(0.5f, decoded.Deposits[0].X, 1e-6f, "first pel X");
+            Assert.AreEqual(0.25f, decoded.Deposits[0].Y, 1e-6f, "first pel Y");
+        }
+    }
+
+    /// <summary>
+    /// The Windows icons in three example files: a field 32 pels wide with its origin on the
+    /// bottom-left corner, a pel of (+1/512, +1/512), and 32 rows of 32 four-bit pels, bottom
+    /// row first. Read from the field's origin, the rows walk up and every one fits. Read
+    /// from the field's top edge, every row but the first overflows and scrolls, and the
+    /// icons come out striped or not at all.
+    /// </summary>
+    [TestMethod]
+    [DataRow("icosamp.nap", 4)]
+    [DataRow("MEMRA2.NAP", 5)]
+    [DataRow("memra3.nap", 5)]
+    public void IconRasters_StartAtTheFieldOrigin_AndNeverScroll(string name, int icons)
+    {
+        var path = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "examples"), name, SearchOption.AllDirectories).Single();
+        var format = NaplpsFormat.FromFile(path);
+        var rasters = format.Commands.Where(s => s.Command is IncrementalPointCommand).ToList();
+
+        Assert.HasCount(icons, rasters);
+
+        foreach (var sequence in rasters)
+        {
+            var raster = (IncrementalPointCommand)sequence.Command;
+            var field = sequence.State.Field;
+
+            Assert.HasCount(32 * 32, raster.Deposits);
+            Assert.IsEmpty(raster.ScrollBreaks, "an icon that fits its field must not scroll it");
+            Assert.AreEqual(field.Origin.X, raster.Deposits[0].X, 1e-6f, "first pel X");
+            Assert.AreEqual(field.Origin.Y, raster.Deposits[0].Y, 1e-6f, "first pel Y");
+            Assert.AreEqual(field.Origin.Y + 31 * raster.PelSize.Y, raster.Deposits[^1].Y, 1e-5f, "the last row is 31 pels above the first");
+        }
     }
 }

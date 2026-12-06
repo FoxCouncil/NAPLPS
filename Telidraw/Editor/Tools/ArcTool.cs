@@ -4,7 +4,8 @@ namespace Telidraw.Editor.Tools;
 
 /// <summary>
 /// 3-click arc tool: start, mid, end points.
-/// Creates PointSetAbsolute + ArcOutlined/ArcFilled commands.
+/// Creates PointSetAbsolute + ArcOutlined/ArcFilled commands. The mid point is coded as a
+/// displacement from the start, the end point as a displacement from the mid point.
 /// </summary>
 public class ArcTool : EditorToolBase
 {
@@ -14,12 +15,28 @@ public class ArcTool : EditorToolBase
 
     public override bool EmitsFilledGeometry => IsFilled;
 
+    public override bool EmitsLineGeometry => !IsFilled;
+
     private readonly List<(float X, float Y)> _clickPoints = [];
 
     /// <summary>Shift on the final click projects the end onto the circle defined by start +
     /// through-point, for a clean circular arc instead of a free circumcircle through 3 points.
     /// Set by the ViewModel from the keyboard modifier state.</summary>
     public bool ConstrainToCircle { get; set; }
+
+    /// <summary>
+    /// Set by the view model before a press when the input is touch or pen. A point then
+    /// lands where the stylus lifts instead of where it touches down, so the user can drag it
+    /// into place (and watch the arc bend) before committing it. Mouse input keeps
+    /// press-to-place.
+    /// </summary>
+    public bool PlaceOnRelease { get; set; }
+
+    /// <summary>Number of points placed so far in the in-progress arc.</summary>
+    public int PointCount => _clickPoints.Count;
+
+    /// <summary>True when the press now in progress added a point (mouse placement).</summary>
+    private bool _pressAddedPoint;
 
     /// <summary>A final click within this normalized distance (per axis) of the start point emits
     /// a full circle. Matches PolygonTool's close-snap so the felt tolerance is familiar.</summary>
@@ -34,10 +51,40 @@ public class ArcTool : EditorToolBase
             return;
         }
 
-        _clickPoints.Add((normX, normY));
         CurrentX = normX;
         CurrentY = normY;
+
+        if (PlaceOnRelease)
+        {
+            // Touch/pen: only track the stroke here; the lift places the point.
+            _pressAddedPoint = false;
+            IsDragging = true;
+            return;
+        }
+
+        _clickPoints.Add((normX, normY));
+        _pressAddedPoint = true;
         IsDragging = _clickPoints.Count < 3;
+    }
+
+    public override void AbortGesture()
+    {
+        // A point placed by the press that is being abandoned goes with it.
+        if (_pressAddedPoint && _clickPoints.Count > 0)
+        {
+            _clickPoints.RemoveAt(_clickPoints.Count - 1);
+        }
+
+        _pressAddedPoint = false;
+
+        // The free end goes back to the last placed point, so the preview does not point at
+        // where the finger was.
+        if (_clickPoints.Count > 0)
+        {
+            (CurrentX, CurrentY) = _clickPoints[^1];
+        }
+
+        base.AbortGesture();
     }
 
     public override void OnPointerMoved(float normX, float normY)
@@ -48,24 +95,39 @@ public class ArcTool : EditorToolBase
 
     public override List<(byte opcode, NaplpsOperands operands)> OnPointerReleased(float normX, float normY)
     {
+        _pressAddedPoint = false;
+
+        if (PlaceOnRelease && IsDragging)
+        {
+            _clickPoints.Add((normX, normY));
+            CurrentX = normX;
+            CurrentY = normY;
+            IsDragging = _clickPoints.Count < 3;
+        }
+
         if (_clickPoints.Count < 3)
         {
             return [];
         }
 
         // We have 3 clicks: start, mid (through), end
-        var start = _clickPoints[0];
+        var start = (X: Snap(_clickPoints[0].X), Y: Snap(_clickPoints[0].Y));
         var mid = _clickPoints[1];
         var end = _clickPoints[2];
 
         var commands = new List<(byte opcode, NaplpsOperands operands)>();
 
         // Move pen to start
-        commands.Add(NaplpsCommandBuilder.BuildPointSetAbsolute(start.X, start.Y));
+        commands.Add(NaplpsCommandBuilder.BuildPointSetAbsolute(start.X, start.Y, MultiByteValue));
 
-        // Arc operands are relative: mid-start (and, for a segment, end-start).
-        float midRelX = mid.X - start.X;
-        float midRelY = mid.Y - start.Y;
+        // X3.110 ARC: the intermediate point is a displacement from the start point, and the
+        // end point is a displacement from the INTERMEDIATE point, not from the start.
+        float midRelX = Snap(mid.X - start.X);
+        float midRelY = Snap(mid.Y - start.Y);
+
+        // Where the decoder puts the intermediate point; the end is measured from here.
+        float throughX = start.X + midRelX;
+        float throughY = start.Y + midRelY;
 
         // Final click landing on the start point => CIRCLE form (single vertex = the diameter /
         // through point). A 1-vertex arc is otherwise impossible to hit by pixel-perfect clicking.
@@ -74,8 +136,8 @@ public class ArcTool : EditorToolBase
         if (closeToStart)
         {
             commands.Add(IsFilled
-                ? NaplpsCommandBuilder.BuildArcFilledCircle(midRelX, midRelY)
-                : NaplpsCommandBuilder.BuildArcOutlinedCircle(midRelX, midRelY));
+                ? NaplpsCommandBuilder.BuildArcFilledCircle(midRelX, midRelY, MultiByteValue)
+                : NaplpsCommandBuilder.BuildArcOutlinedCircle(midRelX, midRelY, MultiByteValue));
         }
         else
         {
@@ -86,11 +148,11 @@ public class ArcTool : EditorToolBase
                 end = ProjectOntoCircle(c, r, end);
             }
 
-            float endRelX = end.X - start.X;
-            float endRelY = end.Y - start.Y;
+            float endRelX = Snap(end.X - throughX);
+            float endRelY = Snap(end.Y - throughY);
             commands.Add(IsFilled
-                ? NaplpsCommandBuilder.BuildArcFilled(midRelX, midRelY, endRelX, endRelY)
-                : NaplpsCommandBuilder.BuildArcOutlined(midRelX, midRelY, endRelX, endRelY));
+                ? NaplpsCommandBuilder.BuildArcFilled(midRelX, midRelY, endRelX, endRelY, MultiByteValue)
+                : NaplpsCommandBuilder.BuildArcOutlined(midRelX, midRelY, endRelX, endRelY, MultiByteValue));
         }
 
         _clickPoints.Clear();
@@ -143,7 +205,7 @@ public class ArcTool : EditorToolBase
             end = ProjectOntoCircle(gc, gr, end);
         }
 
-        foreach (var p in SampleArcCurve(start, mid, end))
+        foreach (var p in ArcGeometry.SampleArc(start, mid, end))
         {
             preview.Points.Add(p);
         }
@@ -180,59 +242,5 @@ public class ArcTool : EditorToolBase
         float d = MathF.Sqrt(dx * dx + dy * dy);
         if (d < 1e-6f) { return (c.X + r, c.Y); }
         return (c.X + dx / d * r, c.Y + dy / d * r);
-    }
-
-    /// <summary>Sample N points along the circular arc that passes through a, b, c
-    /// (in that order). Falls back to the straight polyline when the three points are
-    /// near-collinear so the preview stays sensible at degenerate configurations.</summary>
-    private static List<(float X, float Y)> SampleArcCurve((float X, float Y) a, (float X, float Y) b, (float X, float Y) c)
-    {
-        // Circumcenter of triangle ABC. |D| proportional to twice the signed area — small
-        // means near-collinear, so no well-defined circle.
-        float D = 2f * (a.X * (b.Y - c.Y) + b.X * (c.Y - a.Y) + c.X * (a.Y - b.Y));
-
-        if (MathF.Abs(D) < 1e-6f)
-        {
-            return [a, b, c];
-        }
-
-        float aSq = a.X * a.X + a.Y * a.Y;
-        float bSq = b.X * b.X + b.Y * b.Y;
-        float cSq = c.X * c.X + c.Y * c.Y;
-
-        float cx = (aSq * (b.Y - c.Y) + bSq * (c.Y - a.Y) + cSq * (a.Y - b.Y)) / D;
-        float cy = (aSq * (c.X - b.X) + bSq * (a.X - c.X) + cSq * (b.X - a.X)) / D;
-
-        float radius = MathF.Sqrt((a.X - cx) * (a.X - cx) + (a.Y - cy) * (a.Y - cy));
-
-        float angleA = MathF.Atan2(a.Y - cy, a.X - cx);
-        float angleB = MathF.Atan2(b.Y - cy, b.X - cx);
-        float angleC = MathF.Atan2(c.Y - cy, c.X - cx);
-
-        // Direction choice: sweep from A to C the way that actually passes through B.
-        float ccwFull = NormalizeAngle(angleC - angleA);
-        float ccwMid  = NormalizeAngle(angleB - angleA);
-        bool sweepCCW = ccwMid < ccwFull;
-
-        float sweep = sweepCCW ? ccwFull : ccwFull - 2f * MathF.PI;
-
-        const int segments = 48;
-        var pts = new List<(float X, float Y)>(segments + 1);
-
-        for (int i = 0; i <= segments; i++)
-        {
-            float t = (float)i / segments;
-            float angle = angleA + t * sweep;
-            pts.Add((cx + radius * MathF.Cos(angle), cy + radius * MathF.Sin(angle)));
-        }
-
-        return pts;
-    }
-
-    private static float NormalizeAngle(float a)
-    {
-        while (a < 0f)            { a += 2f * MathF.PI; }
-        while (a >= 2f * MathF.PI) { a -= 2f * MathF.PI; }
-        return a;
     }
 }

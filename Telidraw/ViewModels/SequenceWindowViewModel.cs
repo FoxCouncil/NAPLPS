@@ -44,7 +44,7 @@ public partial class SequenceWindowViewModel : ViewModelBase
     private bool isDetailPaneVisible = true;
 
     [ObservableProperty]
-    private string timelineSyncIcon = "fa-solid padlock-open";
+    private string timelineSyncIcon = "fa-solid lock-open";
 
     [ObservableProperty]
     private bool isTimelineSyncLocked = false;
@@ -105,7 +105,7 @@ public partial class SequenceWindowViewModel : ViewModelBase
 
         TotalFrames = (int)context.TotalFrames + 1;
 
-        bitWidth = loadedFile.Is7Bit ? "7-Bit" : "8-Bit";
+        bitWidth = Telidraw.Editor.StreamCoding.IsSevenBit(loadedFile) ? "7-Bit" : "8-Bit";
 
         LoadCommands();
 
@@ -466,6 +466,10 @@ public partial class SequenceWindowViewModel : ViewModelBase
         else
         {
             loadedFile.Commands.RemoveAt(index);
+
+            // No undo manager to do it: the commands after the removed one still carry the
+            // state they were decoded with.
+            loadedFile.Reparse();
         }
 
         LoadCommands();
@@ -511,6 +515,9 @@ public partial class SequenceWindowViewModel : ViewModelBase
         else
         {
             composite.Execute(loadedFile);
+
+            // An edit inside the stream: decode it again (the undo manager does this itself).
+            loadedFile.Reparse();
         }
 
         LoadCommands();
@@ -567,6 +574,9 @@ public partial class SequenceWindowViewModel : ViewModelBase
         else
         {
             action.Execute(loadedFile);
+
+            // An edit inside the stream: decode it again (the undo manager does this itself).
+            loadedFile.Reparse();
         }
 
         LoadCommands();
@@ -646,6 +656,9 @@ public partial class SequenceWindowViewModel : ViewModelBase
         else
         {
             action.Execute(loadedFile);
+
+            // An edit inside the stream: decode it again (the undo manager does this itself).
+            loadedFile.Reparse();
         }
 
         LoadCommands();
@@ -750,6 +763,9 @@ public partial class SequenceWindowViewModel : ViewModelBase
         else
         {
             composite.Execute(loadedFile);
+
+            // An edit inside the stream: decode it again (the undo manager does this itself).
+            loadedFile.Reparse();
         }
 
         LoadCommands();
@@ -759,7 +775,7 @@ public partial class SequenceWindowViewModel : ViewModelBase
     private void ToggleTimelineSyncLock()
     {
         IsTimelineSyncLocked = !IsTimelineSyncLocked;
-        TimelineSyncIcon = IsTimelineSyncLocked ? "fa-solid padlock" : "fa-solid padlock-open";
+        TimelineSyncIcon = IsTimelineSyncLocked ? "fa-solid lock" : "fa-solid lock-open";
     }
 
     [RelayCommand]

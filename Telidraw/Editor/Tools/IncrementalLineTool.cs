@@ -3,16 +3,35 @@
 namespace Telidraw.Editor.Tools;
 
 /// <summary>
-/// Scribble tool — press, drag a continuous path, release. Captures pointer samples and
-/// emits an IncrementalLine command. Uses a fixed small step (1/80 of unit screen width)
-/// and motion code 01 (draw+step) for every sample, with meta opcodes inserted when the
-/// sample direction flips quadrant (negate signDx / signDy).
+/// Scribble tool — press, drag a continuous path, release. Captures pointer samples (mouse,
+/// touch or pen alike) and emits an IncrementalLine command that traces them as a chain of
+/// fixed-size steps: motion code 01 = X step, 10 = Y step, 11 = X and Y step, with meta
+/// opcodes 00 01 / 00 10 / 00 11 reversing the X / Y / both step signs when the path turns.
 /// </summary>
 public class IncrementalLineTool : EditorToolBase
 {
     public override string Name => "IncrementalLine";
 
+    public override bool EmitsLineGeometry => true;
+
     private readonly List<(float X, float Y)> _samples = [];
+
+    /// <summary>Preferred motion step in unit-screen coordinates: 1/256, the finest step the
+    /// default 3-byte multi-value operand (9 bits per axis) can carry. Wider operands could
+    /// carry a finer step, but the command grows in proportion.</summary>
+    internal const float PreferredStep = 1f / 256f;
+
+    /// <summary>Squared distance below which a new pointer sample is dropped.</summary>
+    internal const float MinSampleDistanceSquared = PreferredStep * PreferredStep;
+
+    /// <summary>The motion step for a file whose coordinates are <paramref name="multiByteValue"/>
+    /// bytes wide: the preferred step, or the operand's own resolution where that is coarser
+    /// (1/32 at 2 bytes). Always a value the operand carries exactly.</summary>
+    internal static float StepFor(int multiByteValue)
+    {
+        float resolution = 1f / (1 << (Math.Clamp(multiByteValue, 1, 8) * 3 - 1));
+        return MathF.Max(PreferredStep, resolution);
+    }
 
     public override void OnPointerPressed(float normX, float normY, bool isRightButton)
     {
@@ -29,13 +48,11 @@ public class IncrementalLineTool : EditorToolBase
     {
         if (!IsDragging) { return; }
 
-        // Keep sample density reasonable — skip if we haven't moved at least ~1 pixel of
-        // unit-screen. Overly dense samples explode the motion-code stream without adding
-        // fidelity.
+        // Skip samples closer than one motion step: they cannot change the encoded path.
         var last = _samples[^1];
         float dx = normX - last.X;
         float dy = normY - last.Y;
-        if (dx * dx + dy * dy < 0.0001f) { return; }
+        if (dx * dx + dy * dy < MinSampleDistanceSquared) { return; }
 
         _samples.Add((normX, normY));
         CurrentX = normX;
@@ -47,15 +64,22 @@ public class IncrementalLineTool : EditorToolBase
         IsDragging = false;
         if (_samples.Count < 2) { return []; }
 
-        var result = new List<(byte, NaplpsOperands)>
+        // The stroke starts where the pen will really be once POINT SET is coded.
+        _samples[0] = (Snap(_samples[0].X), Snap(_samples[0].Y));
+
+        var codes = BuildMotionCodesFromSamples(_samples, MultiByteValue, out float stepDx, out float stepDy);
+
+        // Shorter than one step: nothing to draw.
+        if (codes.Length == 0)
         {
-            NaplpsCommandBuilder.BuildPointSetAbsolute(_samples[0].X, _samples[0].Y),
-        };
+            return [];
+        }
 
-        var codes = BuildMotionCodesFromSamples(_samples, out float stepDx, out float stepDy);
-        result.Add(NaplpsCommandBuilder.BuildIncrementalLine(stepDx, stepDy, codes));
-
-        return result;
+        return
+        [
+            NaplpsCommandBuilder.BuildPointSetAbsolute(_samples[0].X, _samples[0].Y, MultiByteValue),
+            NaplpsCommandBuilder.BuildIncrementalLine(stepDx, stepDy, codes, MultiByteValue),
+        ];
     }
 
     public override string? ToolHint => IsDragging
@@ -69,7 +93,7 @@ public class IncrementalLineTool : EditorToolBase
         // Preview the QUANTIZED staircase the commit will actually emit — NOT the raw samples.
         // The mismatch between a smooth drag and the uniform-step result is exactly what made
         // the tool feel "ambiguous"; replaying the same motion codes makes preview == result.
-        var codes = BuildMotionCodesFromSamples(_samples, out float stepDx, out float stepDy);
+        var codes = BuildMotionCodesFromSamples(_samples, MultiByteValue, out float stepDx, out float stepDy);
         var pts = IntegrateMotionCodes(_samples[0], stepDx, stepDy, codes);
         var preview = new ToolPreview { Shape = PreviewShape.Polygon };
         foreach (var p in pts) { preview.Points.Add(p); }
@@ -82,57 +106,144 @@ public class IncrementalLineTool : EditorToolBase
         base.Reset();
     }
 
+    public override void AbortGesture()
+    {
+        _samples.Clear();
+        base.AbortGesture();
+    }
+
     /// <summary>
     /// Convert a sample-point polyline into the (stepDx, stepDy, codes[]) triple that
-    /// BuildIncrementalLine expects. Simple strategy: pick the median per-sample delta as
-    /// the step size, emit code 01 (step+draw) for each sample, insert meta 00 01 / 00 10
-    /// when sign flips — produces a working but not optimal encoding.
+    /// BuildIncrementalLine expects. Walks from sample to sample in fixed steps: each step
+    /// moves X, Y or both by one step toward the next sample (an 8-direction chain code),
+    /// reversing the X / Y step sign with a meta opcode whenever the path turns back on
+    /// that axis. The step is one the operand carries exactly at the file's coordinate
+    /// width, so the decoder replays exactly the step this walk assumed.
     /// </summary>
-    internal static byte[] BuildMotionCodesFromSamples(List<(float X, float Y)> samples, out float stepDx, out float stepDy)
+    internal static byte[] BuildMotionCodesFromSamples(List<(float X, float Y)> samples, int multiByteValue, out float stepDx, out float stepDy)
     {
-        // Step size: average sample-to-sample distance. Use absolute value since signs
-        // are tracked by meta opcodes, not the step itself.
-        float sumDx = 0, sumDy = 0;
-        int n = samples.Count - 1;
-        for (int i = 0; i < n; i++)
-        {
-            sumDx += System.MathF.Abs(samples[i + 1].X - samples[i].X);
-            sumDy += System.MathF.Abs(samples[i + 1].Y - samples[i].Y);
-        }
-        stepDx = System.MathF.Max(0.001f, sumDx / System.Math.Max(1, n));
-        stepDy = System.MathF.Max(0.001f, sumDy / System.Math.Max(1, n));
+        float sx = StepFor(multiByteValue);
+        float sy = sx;
+        stepDx = sx;
+        stepDy = sy;
 
         var codes = new List<byte>();
-        int signX = 1, signY = 1;
-
-        for (int i = 0; i < n; i++)
+        if (samples.Count < 2 || sx <= 0 || sy <= 0)
         {
-            float dx = samples[i + 1].X - samples[i].X;
-            float dy = samples[i + 1].Y - samples[i].Y;
-            int wantSx = System.MathF.Sign(dx) >= 0 ? 1 : -1;
-            int wantSy = System.MathF.Sign(dy) >= 0 ? 1 : -1;
+            return codes.ToArray();
+        }
 
-            if (wantSx != signX)
-            {
-                codes.Add(0x00); codes.Add(0x01);  // meta: negate signDx
-                signX = wantSx;
-            }
-            if (wantSy != signY)
-            {
-                codes.Add(0x00); codes.Add(0x02);  // meta: negate signDy
-                signY = wantSy;
-            }
+        // Hand and digitizer jitter of about one step makes the walk reverse for a single
+        // step, which renders as tick marks along the stroke. Walk a smoothed copy instead.
+        var path = Smooth(samples);
 
-            codes.Add(0x01);  // step + draw
+        int signX = 1, signY = 1;
+        float cx = path[0].X, cy = path[0].Y;
+
+        for (int i = 1; i < path.Count; i++)
+        {
+            var (tx, ty) = path[i];
+
+            while (true)
+            {
+                float ex = tx - cx;
+                float ey = ty - cy;
+                bool moveX = MathF.Abs(ex) >= sx / 2;
+                bool moveY = MathF.Abs(ey) >= sy / 2;
+
+                if (!moveX && !moveY)
+                {
+                    break;
+                }
+
+                bool flipX = moveX && (ex < 0 ? -1 : 1) != signX;
+                bool flipY = moveY && (ey < 0 ? -1 : 1) != signY;
+
+                if (flipX && flipY)
+                {
+                    codes.Add(0x00); codes.Add(0x03);  // meta: reverse both signs
+                }
+                else if (flipX)
+                {
+                    codes.Add(0x00); codes.Add(0x01);  // meta: reverse X sign
+                }
+                else if (flipY)
+                {
+                    codes.Add(0x00); codes.Add(0x02);  // meta: reverse Y sign
+                }
+
+                if (flipX) { signX = -signX; }
+                if (flipY) { signY = -signY; }
+
+                codes.Add(moveX && moveY ? (byte)0x03 : moveX ? (byte)0x01 : (byte)0x02);
+
+                if (moveX) { cx += signX * sx; }
+                if (moveY) { cy += signY * sy; }
+            }
         }
 
         return codes.ToArray();
     }
 
-    /// <summary>Replay the (step, codes) staircase produced by
+    /// <summary>Half-width of the moving-average window applied before encoding.</summary>
+    private const int SmoothRadius = 2;
+
+    /// <summary>Turns sharper than this (cosine of 60 degrees) count as deliberate corners and
+    /// are not smoothed.</summary>
+    private const float CornerCosine = 0.5f;
+
+    /// <summary>Centered moving average over the samples. The first and last samples are kept
+    /// exactly so the stroke starts and ends where the user pressed and lifted, and so is
+    /// any sample at a sharp turn, so deliberate corners stay sharp.</summary>
+    internal static List<(float X, float Y)> Smooth(List<(float X, float Y)> samples)
+    {
+        if (samples.Count <= 2)
+        {
+            return samples;
+        }
+
+        var smoothed = new List<(float X, float Y)>(samples.Count) { samples[0] };
+
+        for (int i = 1; i < samples.Count - 1; i++)
+        {
+            int radius = Math.Min(SmoothRadius, Math.Min(i, samples.Count - 1 - i));
+
+            if (IsCorner(samples, i, radius))
+            {
+                smoothed.Add(samples[i]);
+                continue;
+            }
+
+            float sx = 0, sy = 0;
+
+            for (int k = i - radius; k <= i + radius; k++)
+            {
+                sx += samples[k].X;
+                sy += samples[k].Y;
+            }
+
+            int n = radius * 2 + 1;
+            smoothed.Add((sx / n, sy / n));
+        }
+
+        smoothed.Add(samples[^1]);
+        return smoothed;
+    }
+
+    private static bool IsCorner(List<(float X, float Y)> samples, int i, int radius)
+    {
+        var (ax, ay) = (samples[i].X - samples[i - radius].X, samples[i].Y - samples[i - radius].Y);
+        var (bx, by) = (samples[i + radius].X - samples[i].X, samples[i + radius].Y - samples[i].Y);
+        float lengths = MathF.Sqrt((ax * ax + ay * ay) * (bx * bx + by * by));
+
+        return lengths > 0 && (ax * bx + ay * by) / lengths < CornerCosine;
+    }
+
+    /// <summary>Replay the (step, codes) chain produced by
     /// <see cref="BuildMotionCodesFromSamples"/> back into a polyline, so a preview can show the
-    /// exact quantized path the command encodes. Mirrors the encoder's own conventions:
-    /// 0x01 = step+draw with the current sign; meta 0x00,0x01 negates signX; 0x00,0x02 negates signY.</summary>
+    /// exact quantized path the command encodes. Same rules as IncrementalLineCommand's decoder:
+    /// 01 = X step, 10 = Y step, 11 = X and Y step; meta 00 then 01 / 10 / 11 reverses the
+    /// X / Y / both signs (00 00, the draw toggle, is never emitted by this tool).</summary>
     internal static List<(float X, float Y)> IntegrateMotionCodes((float X, float Y) start, float stepDx, float stepDy, byte[] codes)
     {
         var pts = new List<(float X, float Y)> { start };
@@ -147,11 +258,12 @@ public class IncrementalLineTool : EditorToolBase
                 if (i >= codes.Length) { break; }
                 if (codes[i] == 0x01) { signX = -signX; }
                 else if (codes[i] == 0x02) { signY = -signY; }
+                else if (codes[i] == 0x03) { signX = -signX; signY = -signY; }
                 continue;
             }
 
-            x += signX * stepDx;
-            y += signY * stepDy;
+            if (codes[i] is 0x01 or 0x03) { x += signX * stepDx; }
+            if (codes[i] is 0x02 or 0x03) { y += signY * stepDy; }
             pts.Add((x, y));
         }
 

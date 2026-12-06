@@ -38,18 +38,18 @@ public class DrawableLine : Drawable, IDrawable
         // The pel is NOT centered — its origin corner is determined by the sign of pel dimensions.
         var (dxMin, dxMax, dyMin, dyMax) = GetPelOffsets(size);
 
+        // The line texture applies however the solid stroke is drawn (X3.110 5.3.2.4.2): a
+        // dotted or dashed LINE is plotted pel by pel in both rendering modes.
+        var pelPattern = PelDashPattern(state.Texture.LineTexture);
+
+        if (pelPattern != null)
+        {
+            PlotTexturedStrokes(image, points, asSet: false, pelPattern, isColor, TextureGapColor(state), size);
+            return;
+        }
+
         if (Options.AuthenticGeometry)
         {
-            var pelPattern = PelDashPattern(state.Texture.LineTexture);
-            if (pelPattern != null)
-            {
-                var (ox0, ox1, oy0, oy1, pelX, pelY) = GetDashPel(size);
-                var pelMajor = DashUnitForStroke(points, pelX, pelY);
-                PlotDashedPolyline(image, points, asSet: false, ox0, ox1, oy0, oy1, pelMajor, pelPattern, isColor,
-                    TextureGapColor(state));
-                return;
-            }
-
             for (int i = 0; i < points.Count - 1; i++)
             {
                 PlotSweptPelLine(image, points[i], points[i + 1], dxMin, dxMax, dyMin, dyMax, isColor);
@@ -66,13 +66,20 @@ public class DrawableLine : Drawable, IDrawable
 
     /// <summary>
     /// The repeating on/off pattern (in PELS) for a NAPLPS line texture; null for solid. A 1-pel ON
-    /// element renders as a single isolated dot, a multi-pel ON element as a contiguous dash. Per the
-    /// spec: Dotted = 1 on/1 off, Dashed = 3 on/1 off, Dotted-dashed = 1 on/1 off/3 on/1 off.
+    /// element renders as a single isolated dot, a multi-pel ON element as a contiguous dash.
+    ///
+    /// X3.110 5.3.2.4.2: the dot and the inter-dot spacing are one logical pel; "the width
+    /// (length) of the dash and the inter-dash spacing are equal to three times the width of
+    /// the logical pel"; "the inter-dot-dash spacing is equivalent to the inter-dot spacing".
+    /// So: Dotted = 1 on/1 off, Dashed = 3 on/3 off, Dotted-dashed = 1 on/1 off/3 on/1 off.
+    ///
+    /// The Microstar MVDI decoder of the Prodigy client draws the same three patterns
+    /// (measured on its stand-alone viewer, pels of 1, 2 and 4 in 1/256).
     /// </summary>
     internal static int[]? PelDashPattern(NaplpsTexture.LineTextures texture) => texture switch
     {
         NaplpsTexture.LineTextures.Dotted => new[] { 1, 1 },
-        NaplpsTexture.LineTextures.Dashed => new[] { 3, 1 },
+        NaplpsTexture.LineTextures.Dashed => new[] { 3, 3 },
         NaplpsTexture.LineTextures.DottedDashed => new[] { 1, 1, 3, 1 },
         _ => null,
     };

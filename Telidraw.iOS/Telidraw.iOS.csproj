@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<TargetFramework>net10.0-ios</TargetFramework>
+		<OutputType>Exe</OutputType>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<SupportedOSPlatformVersion>16.0</SupportedOSPlatformVersion>
+		<ApplicationId>com.foxcouncil.telidraw</ApplicationId>
+		<ApplicationTitle>Telidraw</ApplicationTitle>
+		<ApplicationDisplayVersion>0.3.1</ApplicationDisplayVersion>
+		<ApplicationVersion>1</ApplicationVersion>
+		<!-- The icon set in Assets.xcassets. AppIcon-1024.png is the Mac app's icon
+		     (macos/naplps.iconset/icon_512x512@2x.png) scaled to 13/16 with nearest-neighbor
+		     sampling, so the pixel art stays crisp, and centered on white: an iOS icon must be
+		     opaque, and iOS rounds its corners. Xcode's tools make every other size from it. -->
+		<AppIcon>AppIcon</AppIcon>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Avalonia.iOS" Version="12.0.1" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- The repo's example corpus, bundled at Telidraw.iOS.app/Examples/... so File > Open
+		     Example works offline. Same set the Pages build serves: every .nap, any case. -->
+		<BundleResource Include="..\Examples\**\*.nap;..\Examples\**\*.NAP" LogicalName="Examples/%(RecursiveDir)%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- The shared Telidraw project only adds its net10.0-ios TFM when EnableIos is set. -->
+		<ProjectReference Include="..\Telidraw\Telidraw.csproj" AdditionalProperties="EnableIos=true" />
+	</ItemGroup>
+</Project>

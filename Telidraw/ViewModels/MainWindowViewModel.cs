@@ -133,6 +133,52 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly IncrementalPolygonTool incrementalPolygonTool = new();
     private readonly IncrementalPointTool incrementalPointTool = new();
     private readonly ReferenceTool referenceTool = new();
+    private readonly EraserTool eraserTool = new();
+    private readonly HandTool handTool = new();
+    private readonly ZoomTool zoomTool = new();
+
+    /// <summary>
+    /// Give every tool what it needs to know about the file before it acts: the coordinate
+    /// width in force at the end of the stream (where tool output is appended), and, for the
+    /// tools that hit-test, the file itself. Called at the start of every gesture and commit,
+    /// so a tool never works from a file that has since been closed, replaced or re-coded.
+    /// </summary>
+    private void SyncToolContext()
+    {
+        if (loadedFile == null)
+        {
+            return;
+        }
+
+        var editState = EditState;
+        int coordinateWidth = Math.Max(1, (int)editState.MultiByteValue);
+
+        EditorToolBase[] tools =
+        [
+            selectTool, movePenTool, lineTool, rectangleTool, polygonTool, arcTool, textTool,
+            fillTool, incrementalLineTool, incrementalPolygonTool, incrementalPointTool, referenceTool, eraserTool,
+        ];
+
+        foreach (var tool in tools)
+        {
+            tool.MultiByteValue = coordinateWidth;
+        }
+
+        selectTool.Format = loadedFile;
+        fillTool.Format = loadedFile;
+        eraserTool.Format = loadedFile;
+
+        // A raster sets the logical pel and the active field for itself, then puts back
+        // what the file had.
+        incrementalPointTool.SingleByteValue = editState.SingleByteValue;
+        incrementalPointTool.Dimensionality = editState.Dimensionality;
+        incrementalPointTool.RestoreLogicalPel = editState.LogicalPel;
+
+        // Nothing on a hidden or locked layer can be picked.
+        selectTool.Selectable = LayerManager.IsEditable;
+        fillTool.Selectable = LayerManager.IsEditable;
+        eraserTool.Selectable = LayerManager.IsEditable;
+    }
 
     /// <summary>
     /// Exposes the TextTool instance to XAML so the Attributes panel can bind directly
@@ -153,6 +199,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [NotifyPropertyChangedFor(nameof(IsIncrementalPolygonToolActive))]
     [NotifyPropertyChangedFor(nameof(IsIncrementalPointToolActive))]
     [NotifyPropertyChangedFor(nameof(IsReferenceToolActive))]
+    [NotifyPropertyChangedFor(nameof(IsEraserToolActive))]
+    [NotifyPropertyChangedFor(nameof(IsHandToolActive))]
+    [NotifyPropertyChangedFor(nameof(IsZoomToolActive))]
     [NotifyPropertyChangedFor(nameof(ActiveToolName))]
     private EditorToolBase activeTool;
 
@@ -218,55 +267,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Nudge the selected geometric command's coordinates by one unit in the requested
-    /// direction. Param is "Left" / "Right" / "Up" / "Down". Decodes the operand bytes
-    /// per the command's per-axis mv encoding, applies a 1-pel delta (1/256 in unit-screen
-    /// coords, matching the encoder's smallest representable step at default mv=3), and
-    /// re-encodes. Replaces the command at the same stream index via <see cref="ReplaceCommandAction"/>
-    /// so undo/redo keeps byte-exact history. No-op for non-geometric commands or when no
-    /// command is selected.
+    /// Nudge the selection one coordinate step in the requested direction. Param is "Left" /
+    /// "Right" / "Up" / "Down". One undo step; see <see cref="NudgeSelection"/>.
     /// </summary>
     [RelayCommand]
-    private async Task NudgeSelected(string direction)
+    private Task NudgeSelected(string direction)
     {
-        if (loadedFile == null || SelectedCommandIndex < 0 || SelectedCommandIndex >= loadedFile.Commands.Count) { return; }
-
-        var seq = loadedFile.Commands[SelectedCommandIndex];
-        var cmd = seq.Command;
-        int mv = Math.Max(1, (int)seq.State.MultiByteValue);
-        int bitsPerAxis = mv * 3;
-        // 1 pel = the smallest representable step at this mv. For mv=3 (9-bit axis) that's
-        // 1/256 = 0.00390625; mv=4 (12-bit) is 1/2048; mv=2 (6-bit) is 1/32.
-        float step = 1f / (1 << (bitsPerAxis - 1));
-
-        float dx = 0, dy = 0;
-        switch (direction)
-        {
-            case "Left":  dx = -step; break;
-            case "Right": dx = step;  break;
-            case "Up":    dy = step;  break;
-            case "Down":  dy = -step; break;
-            default: return;
-        }
-
-        // Only handle geometric commands whose first vertex is a single 2D coordinate.
-        // (Polygon-set/line-set/arc-set are multi-vertex; nudging only the start would
-        // shift just the first vertex and leave the rest, which is rarely what the user
-        // wants — defer those for a future "drag-handle" interaction.)
-        bool isAbsoluteSingleVertex = cmd is NAPLPS.Commands.PointSetAbsoluteCommand
-            or NAPLPS.Commands.PointAbsoluteCommand
-            or NAPLPS.Commands.LineAbsoluteCommand;
-
-        if (!isAbsoluteSingleVertex || cmd.Operands.Count < mv) { return; }
-
-        var (x, y) = NAPLPS.NaplpsEncoder.DecodeVertex2D(new NAPLPS.NaplpsOperands(cmd.Operands.GetRange(0, mv)), multiByteValue: mv);
-        var newOps = NAPLPS.NaplpsEncoder.EncodeVertex2D(x + dx, y + dy, mv);
-
-        var action = new Editor.ReplaceCommandAction(loadedFile, SelectedCommandIndex, cmd.OpCode, newOps);
-        undoManager.Execute(action, loadedFile);
-        IsFileDirty = true;
-        BuildDrawContext();
-        await UpdateCanvas();
+        return NudgeSelection(direction, far: false);
     }
 
     [RelayCommand]
@@ -455,7 +462,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (newOps == null) { return; }
 
         var action = new Editor.ReplaceCommandAction(loadedFile, SelectedCommandIndex, cmd.OpCode, newOps);
-        undoManager.Execute(action, loadedFile);
+        ExecuteEdit(action);
         IsFileDirty = true;
         BuildDrawContext();
         await UpdateCanvas();
@@ -600,12 +607,123 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public bool IsIncrementalPolygonToolActive => ActiveTool is IncrementalPolygonTool;
     public bool IsIncrementalPointToolActive => ActiveTool is IncrementalPointTool;
     public bool IsReferenceToolActive => ActiveTool is ReferenceTool;
+    public bool IsEraserToolActive => ActiveTool is EraserTool;
+    public bool IsHandToolActive => ActiveTool is HandTool;
+    public bool IsZoomToolActive => ActiveTool is ZoomTool;
     public string ActiveToolName => ActiveTool?.Name ?? "Select";
 
     public MainWindowViewModel()
     {
         activeTool = selectTool;
         InitializePalette();
+
+        LayerManager.LayerStateChanged += OnLayerStateChanged;
+        LayerManager.MoveRequested += OnLayerMoveRequested;
+    }
+
+    // ---- Layers ---------------------------------------------------------------------------
+
+    /// <summary>A layer was shown, hidden, locked or unlocked: redraw, and let go of a
+    /// selection that may now be on a layer that cannot be picked.</summary>
+    private void OnLayerStateChanged()
+    {
+        if (loadedFile == null || !IsFileLoaded)
+        {
+            return;
+        }
+
+        ClearSelection();
+        BuildDrawContext();
+        _ = UpdateCanvas();
+    }
+
+    /// <summary>
+    /// The user moved a layer in the list. In a stream with no layers that means drawing its
+    /// shapes earlier or later: regroup the commands to match, as one undo step. Refused,
+    /// with the row left where it was, when that cannot be done without changing a shape.
+    /// </summary>
+    private async void OnLayerMoveRequested(LayerInfo layer, int delta)
+    {
+        int index = LayerManager.Layers.IndexOf(layer);
+        int target = index + delta;
+
+        if (index < 0 || target < 0 || target >= LayerManager.Layers.Count)
+        {
+            return;
+        }
+
+        if (loadedFile == null)
+        {
+            LayerManager.Layers.Move(index, target);
+            return;
+        }
+
+        var order = LayerManager.Layers.ToList();
+        order.RemoveAt(index);
+        order.Insert(target, layer);
+
+        int Rank(NaplpsSequence sequence)
+        {
+            int id = LayerManager.GetLayerId(sequence);
+            int rank = order.FindIndex(candidate => candidate.Id == id);
+            return rank < 0 ? 0 : rank;
+        }
+
+        var edit = SelectionEditor.PlanLayerOrder(loadedFile, Rank, out bool alreadyInOrder);
+
+        if (edit == null && !alreadyInOrder)
+        {
+            ToolHint = "Layers: this order cannot be drawn without changing the picture.";
+            return;
+        }
+
+        ClearSelection();
+        ExecuteEdit(new LayerMoveAction(LayerManager, index, target, edit?.Action));
+        IsFileDirty = true;
+        BuildDrawContext();
+        await UpdateCanvas();
+        SyncTelidrawFromFormat();
+    }
+
+    /// <summary>
+    /// Run an edit that is more than a plain append, carrying layer membership across it:
+    /// such an edit replaces command objects, and membership is keyed on them.
+    /// </summary>
+    /// <summary>
+    /// How many commands of the stream the canvas shows while the user has stepped back to
+    /// an earlier frame; null when it shows the whole stream. A stroke drawn then goes into
+    /// the stream at that place (see <see cref="SelectionEditor.PlanInsert"/>), and the
+    /// frame moves on past it, so the next stroke follows it.
+    /// </summary>
+    private int? editFrame;
+
+    /// <summary>For each insertion made at an earlier frame: the frame it was made at and
+    /// the frame after it, so that undo and redo put the canvas back where it was.</summary>
+    private readonly Dictionary<IEditorAction, (int Before, int After)> insertFrames = [];
+
+    /// <summary>Index at which the next stroke goes into the stream, or null to append.</summary>
+    private int? InsertAt => loadedFile != null && editFrame is int frame && frame >= 1 && frame < loadedFile.Commands.Count ? frame : null;
+
+    /// <summary>The decoder state the next stroke meets: that of the insertion point, or
+    /// the end of the stream.</summary>
+    private NaplpsState EditState => InsertAt is int at ? loadedFile!.Commands[at].State : loadedFile!.State;
+
+    /// <summary>Note that the canvas now shows the first <paramref name="shown"/> commands.</summary>
+    private void SetEditFrame(int shown)
+    {
+        editFrame = loadedFile != null && shown >= 1 && shown < loadedFile.Commands.Count ? shown : null;
+    }
+
+    private void ExecuteEdit(IEditorAction action)
+    {
+        if (loadedFile == null)
+        {
+            return;
+        }
+
+        var layers = LayerManager.Capture(loadedFile);
+        undoManager.Execute(action, loadedFile);
+        LayerManager.AfterExecute(action, layers, loadedFile);
     }
 
     #region File Menu Handlers
@@ -665,13 +783,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Browser-only: pick a .nap from the repo's example corpus served next to the WASM
-    /// bundle, fetch it, stage it into the in-memory filesystem and load it like any file.
+    /// Pick a .nap from the repo's example corpus and load it like any file. The corpus is
+    /// either served next to the WASM bundle (browser) or bundled in the app (iOS).
     /// </summary>
     [RelayCommand]
     private async Task OpenExample()
     {
-        if (Shell.BaseUri is not { } baseUri)
+        if (!Shell.HasExampleCorpus)
         {
             return;
         }
@@ -695,15 +813,32 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     /// Fetch a corpus file served next to the WASM bundle and load it. Backs both the
     /// example picker and the gallery's "Open in editor" deep link (?open=Examples/...).
     /// Same-origin corpus paths only - this is a document loader, not a URL fetcher.
+    /// With a bundled corpus the file is loaded straight from the app bundle instead.
     /// </summary>
     public async Task LoadFromSiteAsync(string relativePath)
     {
-        if (Shell.BaseUri is not { } baseUri)
+        if (relativePath.Contains("://") || relativePath.StartsWith("//") || relativePath.Contains(".."))
         {
             return;
         }
 
-        if (relativePath.Contains("://") || relativePath.StartsWith("//") || relativePath.Contains(".."))
+        if (Shell.BundledExamplesDirectory is { } bundleRoot)
+        {
+            var bundled = IOPath.Combine(bundleRoot, relativePath);
+
+            if (!System.IO.File.Exists(bundled))
+            {
+                await Shell.ShowMessageAsync("Error", $"Example not found: {relativePath}");
+                return;
+            }
+
+            // The bundle is read-only, but that is fine: under a single-view lifetime every
+            // save goes through a picker, never back to the loaded path.
+            await FileLoad(bundled);
+            return;
+        }
+
+        if (Shell.BaseUri is not { } baseUri)
         {
             return;
         }
@@ -969,7 +1104,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         var svgXml = await System.IO.File.ReadAllTextAsync(await StorageIo.GetReadablePathAsync(picker[0]));
         var td = NAPLPS.Import.SvgImporter.ToTelidraw(svgXml);
 
-        await LoadTelidrawSource(td);
+        await ImportTelidraw(td);
     }
 
     /// <summary>
@@ -990,7 +1125,76 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (picker.Count == 0) { return; }
 
         var td = NAPLPS.Import.BitmapImporter.ToTelidraw(await StorageIo.GetReadablePathAsync(picker[0]));
-        await LoadTelidrawSource(td);
+        await ImportTelidraw(td);
+    }
+
+    /// <summary>
+    /// Put imported Telidraw source into the document at the frame the canvas shows: into
+    /// the stream at that place when it is an earlier frame, at the end when it is the last
+    /// one. Nothing that is drawn after that place changes. With no document open the
+    /// import becomes the document.
+    /// </summary>
+    public async Task ImportTelidraw(string td)
+    {
+        if (loadedFile == null || !IsFileLoaded)
+        {
+            await LoadTelidrawSource(td);
+            return;
+        }
+
+        if (LayerManager.ActiveLayer is { } target && (!target.IsVisible || target.IsLocked))
+        {
+            ToolHint = target.IsVisible
+                ? $"Layer \"{target.Name}\" is locked: nothing was imported. Unlock it, or pick another layer."
+                : $"Layer \"{target.Name}\" is hidden: nothing was imported. Show it, or pick another layer.";
+            return;
+        }
+
+        List<(byte opcode, NaplpsOperands operands)> commands;
+
+        try
+        {
+            commands = DocumentImport.Fragment(td, EditState);
+        }
+        catch (System.Exception ex)
+        {
+            NetworkStatus = $"Import failed: {ex.Message}";
+            return;
+        }
+
+        if (commands.Count == 0)
+        {
+            return;
+        }
+
+        IsEditorMode = true;
+
+        if (InsertAt is int at)
+        {
+            var insertion = SelectionEditor.PlanInsert(loadedFile, at, commands);
+
+            if (insertion == null)
+            {
+                ToolHint = "Nothing was imported: the file cannot go in at this frame without changing what is drawn after it. Step to another frame, or to the last one.";
+                return;
+            }
+
+            ExecuteEdit(insertion.Action);
+            insertFrames[insertion.Action] = (at, insertion.After);
+            IsFileDirty = true;
+
+            BuildDrawContext();
+            await ShowEditFrame(insertion.After);
+            SyncTelidrawFromFormat();
+            return;
+        }
+
+        ExecuteEdit(new AddCommandsAction(StreamCoding.ForAppend(loadedFile, commands)));
+        IsFileDirty = true;
+
+        BuildDrawContext();
+        await UpdateCanvas();
+        SyncTelidrawFromFormat();
     }
 
     /// <summary>
@@ -1324,6 +1528,39 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         PanY = 0;
     }
 
+    /// <summary>Size of the canvas viewport on screen. The view keeps it current; zooming
+    /// from the keyboard or a menu keeps the middle of it in place.</summary>
+    public Avalonia.Size ViewportSize { get; set; }
+
+    /// <summary>
+    /// Zoom to <paramref name="zoom"/> keeping the content under the viewport point
+    /// (<paramref name="anchorX"/>, <paramref name="anchorY"/>) where it is. The view's
+    /// transform is screen = content * zoom + pan.
+    /// </summary>
+    public void ZoomAt(double anchorX, double anchorY, double zoom)
+    {
+        zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
+
+        double contentX = (anchorX - PanX) / ZoomFactor;
+        double contentY = (anchorY - PanY) / ZoomFactor;
+
+        ZoomFactor = zoom;
+        PanX = anchorX - contentX * zoom;
+        PanY = anchorY - contentY * zoom;
+    }
+
+    [RelayCommand]
+    private void ZoomIn()
+    {
+        ZoomAt(ViewportSize.Width / 2, ViewportSize.Height / 2, ZoomFactor * 1.25);
+    }
+
+    [RelayCommand]
+    private void ZoomOut()
+    {
+        ZoomAt(ViewportSize.Width / 2, ViewportSize.Height / 2, ZoomFactor / 1.25);
+    }
+
     #endregion
 
     #region Help Menu Handlers
@@ -1374,14 +1611,23 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void SetActiveTool(string toolName)
     {
+        SyncToolContext();
+
         // Commit any pending text before switching tools
         if (ActiveTool is TextTool tt && tt.HasPendingCommit)
         {
             CommitToolCommands(tt.CommitText());
+            EditorPreview = null;
         }
+
+        // Leaving a tool abandons whatever it had in progress (a half-clicked polygon or arc).
+        var previousTool = ActiveTool;
 
         ActiveTool = toolName switch
         {
+            "Eraser" => eraserTool,
+            "Hand" => handTool,
+            "Zoom" => zoomTool,
             "MovePen" => movePenTool,
             "Line" => lineTool,
             "Rectangle" => rectangleTool,
@@ -1395,6 +1641,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             "Reference" => referenceTool,
             _ => selectTool
         };
+
+        if (!ReferenceEquals(previousTool, ActiveTool))
+        {
+            previousTool.Reset();
+            EditorPreview = null;
+
+            if (previousTool is not EraserTool && ActiveTool is EraserTool)
+            {
+                toolBeforeEraser = previousTool.Name;
+            }
+        }
 
         // Reference tool needs the live image handle so drag-to-move mutates the right instance.
         if (ActiveTool is ReferenceTool rt)
@@ -1417,6 +1674,85 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
 
         ToolHint = ActiveTool.ToolHint ?? string.Empty;
+        RefreshPolygonState();
+        HookTextToolAttributes();
+    }
+
+    /// <summary>True while the Polygon tool holds placed vertices. Shows the on-canvas
+    /// Finish button, which is the dependable way to close a polygon on a touch device
+    /// (no right-click, no Ctrl, and double-tap is unreliable with a stylus).</summary>
+    [ObservableProperty]
+    private bool isPolygonInProgress;
+
+    /// <summary>True while a multi-point shape (polygon or arc) has points placed. Shows the
+    /// on-canvas Cancel button: on a touch device there is no right-click or Esc to abandon it.</summary>
+    [ObservableProperty]
+    private bool isShapeInProgress;
+
+    private void RefreshPolygonState()
+    {
+        IsPolygonInProgress = ActiveTool is PolygonTool pt && pt.VertexCount > 0;
+        IsShapeInProgress = IsPolygonInProgress || (ActiveTool is ArcTool at && at.PointCount > 0);
+    }
+
+    /// <summary>
+    /// The editor opens or closes: on the toolbox toggle, and around every New, Open and Close.
+    /// A half-drawn polygon or arc goes with it. Its tool can no longer be reached to finish
+    /// or cancel it, and the next document must not inherit its points.
+    /// </summary>
+    partial void OnIsEditorModeChanged(bool value)
+    {
+        if (ActiveTool is PolygonTool or ArcTool)
+        {
+            ActiveTool.Reset();
+            EditorPreview = null;
+            ToolHint = ActiveTool.ToolHint ?? string.Empty;
+        }
+
+        RefreshPolygonState();
+    }
+
+    /// <summary>Called from code-behind before each canvas press with whether the input is
+    /// touch or pen (true) or mouse (false). Tools that need different gestures per input
+    /// kind read it from here.</summary>
+    public void SetDirectInput(bool isDirect)
+    {
+        polygonTool.PlaceOnRelease = isDirect;
+        arcTool.PlaceOnRelease = isDirect;
+    }
+
+    [RelayCommand]
+    private void FinishPolygon()
+    {
+        if (ActiveTool is not PolygonTool pt)
+        {
+            return;
+        }
+
+        SyncToolContext();
+
+        var commands = pt.FinishNow();
+        EditorPreview = null;
+        RefreshPolygonState();
+
+        if (commands.Count > 0)
+        {
+            CommitToolCommands(commands);
+        }
+    }
+
+    [RelayCommand]
+    private void CancelPolygon()
+    {
+        if (ActiveTool is not (PolygonTool or ArcTool))
+        {
+            return;
+        }
+
+        ActiveTool.Reset();
+        EditorPreview = null;
+        ToolHint = ActiveTool.ToolHint ?? string.Empty;
+        RefreshPolygonState();
     }
 
     [RelayCommand]
@@ -1427,10 +1763,50 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        undoManager.Undo(loadedFile);
+        var layersBeforeUndo = LayerManager.Capture(loadedFile);
+        var undone = undoManager.Undo(loadedFile);
+
+        if (undone != null)
+        {
+            LayerManager.AfterUndo(undone, layersBeforeUndo, loadedFile);
+        }
+
         IsFileDirty = true;
+        ClearSelection();
         BuildDrawContext();
-        await UpdateCanvas();
+        await RedrawAfterHistory(undone, undo: true);
+        SyncTelidrawFromFormat();
+    }
+
+    /// <summary>
+    /// Redraw after an undo or a redo. At an earlier frame the canvas stays at one: the frame
+    /// an insertion was made at when it is undone, the frame after it when it is redone.
+    /// </summary>
+    private async Task RedrawAfterHistory(IEditorAction? action, bool undo)
+    {
+        int? frame = editFrame;
+
+        if (action != null && insertFrames.TryGetValue(action, out var frames))
+        {
+            frame = undo ? frames.Before : frames.After;
+        }
+
+        if (frame is int shown && loadedFile != null && shown >= 1 && shown < loadedFile.Commands.Count)
+        {
+            await ShowEditFrame(shown);
+        }
+        else
+        {
+            await UpdateCanvas();
+        }
+    }
+
+    /// <summary>Draw the first <paramref name="shown"/> commands and make that the frame the
+    /// editor draws at.</summary>
+    private async Task ShowEditFrame(int shown)
+    {
+        SetEditFrame(shown);
+        await RenderToFrame(shown - 1);
     }
 
     [RelayCommand]
@@ -1441,10 +1817,375 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        undoManager.Redo(loadedFile);
+        var redone = undoManager.Redo(loadedFile);
+
+        if (redone != null)
+        {
+            LayerManager.AfterRedo(redone, loadedFile);
+        }
+
+        IsFileDirty = true;
+        ClearSelection();
+        BuildDrawContext();
+        await RedrawAfterHistory(redone, undo: false);
+        SyncTelidrawFromFormat();
+    }
+
+    /// <summary>The name of the tool that was active before the Eraser, to switch back to.</summary>
+    private string toolBeforeEraser = "Select";
+
+    /// <summary>Flip between the Eraser and the tool used before it (Apple Pencil double-tap).</summary>
+    [RelayCommand]
+    private void ToggleEraser()
+    {
+        if (!IsEditorMode)
+        {
+            return;
+        }
+
+        SetActiveTool(ActiveTool is EraserTool ? ToolKey(toolBeforeEraser) : "Eraser");
+    }
+
+    /// <summary>The <see cref="SetActiveTool"/> key for a tool's display name.</summary>
+    private static string ToolKey(string toolName) => toolName switch
+    {
+        "Move Pen" => "MovePen",
+        _ => toolName
+    };
+
+    // ---- Selection --------------------------------------------------------------------
+
+    /// <summary>The commands the user has selected: everything the Select tool holds, or the
+    /// one command picked elsewhere (command list, error jump).</summary>
+    private List<int> SelectedIndices()
+    {
+        if (loadedFile == null)
+        {
+            return [];
+        }
+
+        var indices = selectTool.SelectedIndices.Where(i => i >= 0 && i < loadedFile.Commands.Count).ToList();
+
+        if (indices.Count == 0 && SelectedCommandIndex >= 0 && SelectedCommandIndex < loadedFile.Commands.Count)
+        {
+            indices.Add(SelectedCommandIndex);
+        }
+
+        return indices;
+    }
+
+    /// <summary>True when something is selected in the editor (arrow keys then move it).</summary>
+    public bool HasSelection => IsEditorMode && SelectedIndices().Count > 0;
+
+    private void ClearSelection()
+    {
+        selectTool.SelectedIndices.Clear();
+        SelectedCommandIndex = -1;
+
+        if (ActiveTool is SelectTool)
+        {
+            EditorPreview = null;
+        }
+    }
+
+    private void SetSelection(IReadOnlyList<int> indices)
+    {
+        selectTool.SelectedIndices.Clear();
+        selectTool.SelectedIndices.AddRange(indices);
+        SelectedCommandIndex = selectTool.SelectedIndex;
+
+        // The index may be unchanged while what it points at has moved: refresh regardless.
+        OnSelectedCommandIndexChanged(SelectedCommandIndex);
+        OnPropertyChanged(nameof(SelectedCommandOperandsHex));
+        OnPropertyChanged(nameof(SelectedCommandSummary));
+    }
+
+    [RelayCommand]
+    private void SelectAll()
+    {
+        if (!IsEditorMode || loadedFile == null)
+        {
+            return;
+        }
+
+        SetActiveTool("Select");
+        SyncToolContext();
+        selectTool.SelectAll();
+        SetSelection([.. selectTool.SelectedIndices]);
+    }
+
+    [RelayCommand]
+    private void Deselect()
+    {
+        ClearSelection();
+    }
+
+    // ---- Copy, cut, paste, duplicate ------------------------------------------------------
+
+    /// <summary>The shapes last copied or cut, with the place and attributes they had.</summary>
+    private SelectionEditor.Clipping? clipping;
+
+    /// <summary>How many times the current clipping has been pasted: each copy lands a little
+    /// further from the original, so repeated pastes do not pile up on one spot.</summary>
+    private int pasteCount;
+
+    /// <summary>Offset of a pasted or duplicated copy from its original, in unit-screen coordinates.</summary>
+    private const float PasteOffset = 8f / 256f;
+
+    [RelayCommand]
+    private void CopySelection()
+    {
+        if (loadedFile == null)
+        {
+            return;
+        }
+
+        var copied = SelectionEditor.Copy(loadedFile, SelectedIndices());
+
+        if (copied != null)
+        {
+            clipping = copied;
+            pasteCount = 0;
+            ToolHint = $"Copied {copied.Count} command(s).";
+        }
+    }
+
+    [RelayCommand]
+    private async Task CutSelection()
+    {
+        CopySelection();
+        await DeleteSelected();
+    }
+
+    [RelayCommand]
+    private async Task Paste()
+    {
+        if (loadedFile == null || clipping == null || !IsEditorMode)
+        {
+            return;
+        }
+
+        pasteCount++;
+        await PasteClipping(clipping, PasteOffset * pasteCount);
+    }
+
+    /// <summary>Copy the selection and paste it straight away, leaving the clipboard alone.</summary>
+    [RelayCommand]
+    private async Task DuplicateSelection()
+    {
+        if (loadedFile == null || !IsEditorMode)
+        {
+            return;
+        }
+
+        var copied = SelectionEditor.Copy(loadedFile, SelectedIndices());
+
+        if (copied != null)
+        {
+            await PasteClipping(copied, PasteOffset);
+        }
+    }
+
+    private async Task PasteClipping(SelectionEditor.Clipping shapes, float offset)
+    {
+        if (loadedFile == null)
+        {
+            return;
+        }
+
+        // Down and to the right of the original; Y grows upward in NAPLPS.
+        var edit = SelectionEditor.PlanPaste(loadedFile, shapes, offset, -offset);
+
+        if (edit == null)
+        {
+            ToolHint = "Paste: these shapes cannot be drawn the same way in this file.";
+            return;
+        }
+
+        // The copies come in selected, ready to be dragged into place.
+        SetActiveTool("Select");
+        await ApplySelectionEdit(edit);
+    }
+
+    // ---- Pen size ---------------------------------------------------------------------------
+
+    public const int MaxPenSize = 16;
+
+    /// <summary>
+    /// Thickness of what the stroke tools draw, in coordinate steps of 1/256 of the screen
+    /// width. In NAPLPS this is the logical pel: the rectangle swept along every line. 0 is the
+    /// device pel, a hairline. The editor writes it with a DOMAIN command when it changes.
+    /// </summary>
+    [ObservableProperty]
+    private int penSize;
+
+    /// <summary>When set, how hard an Apple Pencil (or any stylus) presses scales the pen size
+    /// of the stroke being drawn, from half to double. One size per stroke: a NAPLPS command
+    /// draws at one logical pel.</summary>
+    [ObservableProperty]
+    private bool isPenPressureEnabled = true;
+
+    /// <summary>The stylus pressure, 0..1, at which a stroke is drawn at exactly the chosen pen
+    /// size: that of an average touch, as far as the platform says what that is.</summary>
+    private static double NominalPenPressure => Shell.NominalStylusPressure;
+
+    [RelayCommand]
+    private void PenLarger()
+    {
+        PenSize = Math.Min(MaxPenSize, PenSize + 1);
+    }
+
+    [RelayCommand]
+    private void PenSmaller()
+    {
+        PenSize = Math.Max(0, PenSize - 1);
+    }
+
+    private bool strokeIsPen;
+    private double strokePressureSum;
+    private int strokePressureCount;
+
+    /// <summary>Called by the view when a pointer goes down on the canvas.</summary>
+    public void BeginPenStroke(bool isPen, float pressure)
+    {
+        strokeIsPen = isPen;
+        strokePressureSum = 0;
+        strokePressureCount = 0;
+        TrackPenPressure(pressure);
+    }
+
+    /// <summary>Called by the view for every sample of the stroke in progress.</summary>
+    public void TrackPenPressure(float pressure)
+    {
+        if (strokeIsPen && pressure > 0)
+        {
+            strokePressureSum += pressure;
+            strokePressureCount++;
+        }
+    }
+
+    /// <summary>The pen size for the stroke being committed: the chosen size, scaled by the
+    /// mean stylus pressure of the stroke when that is enabled.</summary>
+    private int StrokePenSize()
+    {
+        if (PenSize == 0 || !IsPenPressureEnabled || !strokeIsPen || strokePressureCount == 0)
+        {
+            return PenSize;
+        }
+
+        double factor = Math.Clamp(strokePressureSum / strokePressureCount / NominalPenPressure, 0.5, 2.0);
+
+        return Math.Clamp((int)Math.Round(PenSize * factor), 1, MaxPenSize * 2);
+    }
+
+    /// <summary>
+    /// The DOMAIN command that sets the logical pel the active tool draws with, or null when
+    /// the stream already has it. Stroke tools draw at the pen size; everything else at the
+    /// device pel, so a thick pen does not leak into text typed afterwards.
+    /// </summary>
+    private (byte opcode, NaplpsOperands operands)? LogicalPelCommand()
+    {
+        if (loadedFile == null || ActiveTool is MovePenTool or IncrementalPointTool)
+        {
+            return null;
+        }
+
+        // With no pen size chosen the editor leaves the logical pel alone, as it always did:
+        // it is then whatever the file or the Domain panel set. Once a stroke has been drawn
+        // with a pen size, the pel is the editor's to put back.
+        if (PenSize == 0 && !penSizeInStream)
+        {
+            return null;
+        }
+
+        bool stroke = ActiveTool is LineTool or RectangleTool or PolygonTool or ArcTool or IncrementalLineTool or IncrementalPolygonTool;
+        float size = stroke ? StrokePenSize() / 256f : 0f;
+
+        var state = EditState;
+        int width = Math.Max(1, (int)state.MultiByteValue);
+
+        // Compare what the decoder will read back, not what was asked for.
+        var (pelX, pelY) = NaplpsEncoder.DecodeVertex2D(NaplpsEncoder.EncodeVertex2D(size, size, width), 0, width);
+
+        if (MathF.Abs(state.LogicalPel.X - pelX) < 1e-6f && MathF.Abs(state.LogicalPel.Y - pelY) < 1e-6f)
+        {
+            return null;
+        }
+
+        penSizeInStream = pelX > 0 || pelY > 0;
+
+        return NaplpsCommandBuilder.BuildDomain(state.SingleByteValue, state.MultiByteValue, state.Dimensionality, new Vector3(pelX, pelY, 0));
+    }
+
+    /// <summary>True while the logical pel in the stream is one this editor wrote for a pen
+    /// size. See <see cref="LogicalPelCommand"/>.</summary>
+    private bool penSizeInStream;
+
+    /// <summary>Run a planned edit to the selection as one undo step and redraw.</summary>
+    private async Task ApplySelectionEdit(SelectionEdit edit)
+    {
+        if (loadedFile == null)
+        {
+            return;
+        }
+
+        ExecuteEdit(edit.Action);
         IsFileDirty = true;
         BuildDrawContext();
+        SetSelection(edit.Selection);
         await UpdateCanvas();
+        SyncTelidrawFromFormat();
+    }
+
+    /// <summary>
+    /// Move the selection by (dx, dy) in unit-screen coordinates. Everything not selected
+    /// stays where it is; see <see cref="SelectionEditor"/>.
+    /// </summary>
+    public async Task MoveSelectionBy(float dx, float dy)
+    {
+        if (loadedFile == null)
+        {
+            return;
+        }
+
+        var edit = SelectionEditor.PlanMove(loadedFile, SelectedIndices(), dx, dy);
+
+        if (edit != null)
+        {
+            await ApplySelectionEdit(edit);
+        }
+    }
+
+    /// <summary>
+    /// Nudge the selection one coordinate step (or ten, with <paramref name="far"/>) in the
+    /// given direction: "Left", "Right", "Up" or "Down".
+    /// </summary>
+    public Task NudgeSelection(string direction, bool far)
+    {
+        if (loadedFile == null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var indices = SelectedIndices();
+
+        if (indices.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        // One step at the coarsest coordinate width in the selection, so it is coded exactly.
+        int width = indices.Min(i => Math.Max(1, (int)loadedFile.Commands[i].State.MultiByteValue));
+        float step = MathF.Max(1f / 256f, 1f / (1 << (Math.Clamp(width, 1, 8) * 3 - 1))) * (far ? 10 : 1);
+
+        return direction switch
+        {
+            "Left" => MoveSelectionBy(-step, 0),
+            "Right" => MoveSelectionBy(step, 0),
+            "Up" => MoveSelectionBy(0, step),
+            "Down" => MoveSelectionBy(0, -step),
+            _ => Task.CompletedTask
+        };
     }
 
     [RelayCommand]
@@ -1502,8 +2243,65 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             ActiveTool.Reset();
         }
+
+        // With nothing in progress to cancel, Esc lets go of the selection.
+        if (ActiveTool is SelectTool)
+        {
+            ClearSelection();
+        }
+
         EditorPreview = null;
         ToolHint = ActiveTool?.ToolHint ?? string.Empty;
+        RefreshPolygonState();
+    }
+
+    /// <summary>Finish what the active tool has in progress: close the polygon, commit the
+    /// typed text. Bound to Enter.</summary>
+    [RelayCommand]
+    private void FinishDraw()
+    {
+        if (ActiveTool is PolygonTool)
+        {
+            FinishPolygon();
+        }
+        else if (ActiveTool is TextTool)
+        {
+            OnEditorTextCommit();
+        }
+    }
+
+    /// <summary>
+    /// The pointer gesture in progress will not complete (a second finger came down to pan
+    /// or zoom, or the system took the pointer). The tool keeps what it had built before it.
+    /// </summary>
+    public void AbortToolGesture()
+    {
+        if (ActiveTool == null)
+        {
+            return;
+        }
+
+        ActiveTool.AbortGesture();
+        EditorPreview = ActiveTool.GetPreview();
+        ToolHint = ActiveTool.ToolHint ?? string.Empty;
+        RefreshPolygonState();
+    }
+
+    /// <summary>Exchange the foreground and background drawing colors.</summary>
+    [RelayCommand]
+    private void SwapColors()
+    {
+        (EditorForegroundIndex, EditorBackgroundIndex) = (EditorBackgroundIndex, EditorForegroundIndex);
+        UpdateColorBrushes();
+    }
+
+    /// <summary>Back to the default drawing colors: white on black.</summary>
+    [RelayCommand]
+    private void DefaultColors()
+    {
+        EditorForegroundIndex = 7;
+        EditorBackgroundIndex = 0;
+        UpdateColorBrushes();
     }
 
     /// <summary>
@@ -1561,7 +2359,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             linePattern: 0,
             highlight: false,
             fillPattern: fillPattern,
-            maskSize: maskSize);
+            maskSize: maskSize,
+            multiByteValue: loadedFile.State.MultiByteValue);
 
         undoManager.Execute(new AddCommandsAction([tx]), loadedFile);
         IsFileDirty = true;
@@ -1616,7 +2415,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         var origin = new Vector3((float)FieldOriginX, (float)FieldOriginY, 0);
         var dims = new Vector3((float)FieldDimWidth, (float)FieldDimHeight, 0);
-        var cmd = NaplpsCommandBuilder.BuildField(origin, dims);
+        var cmd = NaplpsCommandBuilder.BuildField(origin, dims, loadedFile.State.MultiByteValue);
         undoManager.Execute(new AddCommandsAction([cmd]), loadedFile);
         IsFileDirty = true;
         BuildDrawContext();
@@ -1657,7 +2456,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     }
 
     // ---- Line/Texture attribute editor state ---------------------------------------------
-    [ObservableProperty] private int lineTextureIndex;       // 0-3 (solid/dashed/dotted/dot-dash)
+    [ObservableProperty] private int lineTextureIndex;       // 0-3: solid, dotted, dashed, dot-dash (X3.110 Table 12)
     [ObservableProperty] private bool lineHighlight;
 
     [RelayCommand]
@@ -1912,26 +2711,31 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    /// <summary>
+    /// Delete everything selected, as one undo step. The drawing-point and color commands
+    /// that served only the deleted shapes go with them; what is left is not disturbed.
+    /// </summary>
     [RelayCommand]
     private async Task DeleteSelected()
     {
-        if (loadedFile == null || SelectedCommandIndex < 0)
+        if (loadedFile == null)
         {
             return;
         }
 
-        var action = new RemoveCommandsAction(loadedFile, SelectedCommandIndex);
-        undoManager.Execute(action, loadedFile);
-        IsFileDirty = true;
+        var indices = SelectedIndices();
 
-        SelectedCommandIndex = -1;
-        if (ActiveTool is SelectTool st)
+        if (indices.Count == 0)
         {
-            st.SelectedIndex = -1;
+            return;
         }
 
-        BuildDrawContext();
-        await UpdateCanvas();
+        var edit = SelectionEditor.PlanDelete(loadedFile, indices)
+            // No careful plan possible (the selection is itself an attribute command, or the
+            // file holds macro expansions): remove exactly the selected commands.
+            ?? new SelectionEdit(new CompositeAction(indices.OrderByDescending(i => i).Select(i => (IEditorAction)new RemoveCommandsAction(loadedFile, i))), []);
+
+        await ApplySelectionEdit(edit);
     }
 
     // Called from MainWindow code-behind
@@ -1948,6 +2752,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        SyncToolContext();
+
         var canvasSizeObj = GetSizeObj();
         var (normX, normY) = CoordinateMapper.ScreenToNaplps(pos, controlSize, canvasSizeObj, ImageStretch);
         normX = GridSettings.SnapX(normX);
@@ -1958,6 +2764,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (ActiveTool is SelectTool stPre)
         {
             stPre.AdditiveModifier = additive;
+        }
+
+        // A tap away from the live text insertion point commits the typed run first;
+        // TextTool's press would otherwise drop the buffer for the new insertion point.
+        // A tap on the insertion point keeps the buffer so typing resumes there.
+        if (ActiveTool is TextTool ttPre && ttPre.HasPendingCommit && !ttPre.IsNearInsertionPoint(normX, normY))
+        {
+            CommitToolCommands(ttPre.CommitText());
         }
 
         // Ctrl-click while drawing a polygon forces a real vertex on top of the origin
@@ -1974,8 +2788,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             SelectedCommandIndex = st.SelectedIndex;
             EditorPreview = st.GetPreview();
         }
+        else if (ActiveTool is TextTool tt)
+        {
+            // Show the caret at the new insertion point right away.
+            EditorPreview = tt.GetPreview();
+        }
 
         ToolHint = ActiveTool.ToolHint ?? string.Empty;
+        RefreshPolygonState();
     }
 
     public void OnEditorPointerMoved(Avalonia.Point pos, Avalonia.Size controlSize)
@@ -1999,12 +2819,42 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ToolHint = ActiveTool.ToolHint ?? string.Empty;
     }
 
+    /// <summary>
+    /// Several pointer positions that arrived together, oldest first. A stylus reports more
+    /// samples than the screen has frames; the tool gets every one of them, and the preview is
+    /// rebuilt once for the lot.
+    /// </summary>
+    public void OnEditorPointerMoved(IReadOnlyList<Avalonia.Point> positions, Avalonia.Size controlSize)
+    {
+        if (!IsEditorMode || loadedFile == null || positions.Count == 0)
+        {
+            return;
+        }
+
+        var canvasSizeObj = GetSizeObj();
+        float normX = 0, normY = 0;
+
+        foreach (var pos in positions)
+        {
+            (normX, normY) = CoordinateMapper.ScreenToNaplps(pos, controlSize, canvasSizeObj, ImageStretch);
+            normX = GridSettings.SnapX(normX);
+            normY = GridSettings.SnapY(normY);
+            ActiveTool.OnPointerMoved(normX, normY);
+        }
+
+        CoordReadout = $"X={normX:F4}  Y={normY:F4}";
+        EditorPreview = ActiveTool.GetPreview();
+        ToolHint = ActiveTool.ToolHint ?? string.Empty;
+    }
+
     public async void OnEditorPointerReleased(Avalonia.Point pos, Avalonia.Size controlSize, bool shiftHeld = false)
     {
         if (!IsEditorMode || loadedFile == null)
         {
             return;
         }
+
+        SyncToolContext();
 
         var canvasSizeObj = GetSizeObj();
         var (normX, normY) = CoordinateMapper.ScreenToNaplps(pos, controlSize, canvasSizeObj, ImageStretch);
@@ -2014,6 +2864,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         arcTool.ConstrainToCircle = shiftHeld;
         var commands = ActiveTool.OnPointerReleased(normX, normY);
         ToolHint = ActiveTool.ToolHint ?? string.Empty;
+        RefreshPolygonState();
 
         // Keep the selection outline up after release: SelectTool's GetPreview() returns
         // the bbox + vertex handles of the primary selection even when idle. Every other
@@ -2023,74 +2874,82 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             SelectedCommandIndex = stRel.SelectedIndex;
             EditorPreview = stRel.GetPreview();
         }
+        else if (ActiveTool is TextTool ttRel)
+        {
+            // The insertion point outlives the release; keep its caret / typed text up.
+            EditorPreview = ttRel.GetPreview();
+        }
+        else if (ActiveTool is PolygonTool ptRel && ptRel.VertexCount > 0)
+        {
+            // Touch/pen place-on-release leaves an open polygon after every lift; keep
+            // its outline visible between strokes.
+            EditorPreview = ptRel.GetPreview();
+        }
+        else if (ActiveTool is ArcTool atRel && atRel.PointCount > 0)
+        {
+            // The same for an open arc: a finger does not hover, so without this the placed
+            // points vanish on the lift and nothing on the canvas shows an arc is open.
+            EditorPreview = atRel.GetPreview();
+        }
         else
         {
             EditorPreview = null;
         }
 
-        // Drag-to-edit vertex handles: SelectTool produces a ReplaceCommandAction instead of
-        // a list of new commands. Execute it separately so the add-commands path below stays
-        // single-purpose.
+        // Edits in place (a moved selection, a dragged handle, erased shapes) come back as an
+        // action instead of a list of new commands.
         var editAction = ActiveTool.PendingEditAction;
         if (editAction != null)
         {
-            undoManager.Execute(editAction, loadedFile);
-            IsFileDirty = true;
-            BuildDrawContext();
-            await UpdateCanvas();
-            // Refresh inspector read-only + editable fields to match the new operand bytes.
-            OnSelectedCommandIndexChanged(SelectedCommandIndex);
-            OnPropertyChanged(nameof(SelectedCommandOperandsHex));
-            OnPropertyChanged(nameof(SelectedCommandSummary));
-            SyncTelidrawFromFormat();
+            IReadOnlyList<int> selection = ActiveTool is SelectTool selecting ? [.. selecting.SelectedIndices] : [];
+            await ApplySelectionEdit(new SelectionEdit(editAction, selection));
             return;
         }
 
-        if (commands.Count == 0)
-        {
-            return;
-        }
-
-        // Prepend a SELECT COLOR (mode 2) so the stroke honors both user-chosen FG and BG.
-        // Mode 2 sets both in one command; fill patterns / text cells use the BG byte.
-        {
-            var (colorOp, colorOps) = NaplpsCommandBuilder.BuildSelectColor(EditorForegroundIndex, EditorBackgroundIndex);
-            commands.Insert(0, (colorOp, colorOps));
-        }
-
-        // If the stroke produces filled geometry, also prepend a TEXTURE command with the
-        // UI's current fill-pattern selection. Without this, a blank file (which has no
-        // prior TEXTURE in the stream) would render every fill as solid regardless of the
-        // picker — the bug reported against File→New.
-        if (ActiveTool.EmitsFilledGeometry)
-        {
-            var tx = BuildCurrentTextureCommand();
-            if (!IsTextureRedundant(tx))
-            {
-                commands.Insert(0, tx);
-            }
-        }
-
-        var action = new AddCommandsAction(commands);
-        undoManager.Execute(action, loadedFile);
-        IsFileDirty = true;
-
-        // Re-render
-        BuildDrawContext();
-        await UpdateCanvas();
-        // Keep the Telidraw source pane in step with the freshly drawn geometry — the inline
-        // commit path here didn't, so the pane went stale after a draw (no-ops when hidden).
-        SyncTelidrawFromFormat();
+        CommitToolCommands(commands);
     }
 
-    /// <summary>Build a TEXTURE command from the UI's fill-pattern picker state (index +
-    /// pel size). Used to ensure filled strokes honor the picker even when the file has
-    /// no pre-existing TEXTURE in its stream.</summary>
+    /// <summary>Build a TEXTURE command from the UI's texture state: the line pattern and
+    /// the highlight of the side panel, the fill pattern and its pel size of the fill-pattern
+    /// picker. Used to make strokes honor them even when the file has no pre-existing TEXTURE
+    /// in its stream.</summary>
     private (byte opcode, NaplpsOperands operands) BuildCurrentTextureCommand()
     {
+        byte linePattern = (byte)Math.Clamp(LineTextureIndex, 0, 3);
         byte fillPattern = (byte)Math.Clamp(FillPatternIndex, 0, 3);
         var maskSize = new Vector3((float)FillPelWidth / 40.0f, (float)FillPelHeight / 40.0f, 0);
-        return NaplpsCommandBuilder.BuildTexture(linePattern: 0, highlight: false, fillPattern: fillPattern, maskSize: maskSize);
+        return NaplpsCommandBuilder.BuildTexture(linePattern, LineHighlight, fillPattern, maskSize: maskSize, multiByteValue: loadedFile?.State.MultiByteValue ?? 3);
+    }
+
+    /// <summary>
+    /// The TEXTURE command a stroke of this tool needs in front of it, or null when the stream
+    /// is already where the UI is. A filled stroke takes the fill pattern and the highlight
+    /// from TEXTURE; a line or an outline takes the line pattern.
+    /// </summary>
+    private (byte opcode, NaplpsOperands operands)? TextureCommandFor(EditorToolBase tool)
+    {
+        if (loadedFile == null)
+        {
+            return null;
+        }
+
+        var tx = BuildCurrentTextureCommand();
+
+        if (tool.EmitsFilledGeometry)
+        {
+            return IsTextureRedundant(tx) ? null : tx;
+        }
+
+        if (tool.EmitsLineGeometry)
+        {
+            // A stream with no TEXTURE in it draws solid lines. Nothing is written for a line
+            // until the pattern picked differs from the one in force where the stroke goes.
+            var wanted = (NaplpsTexture.LineTextures)Math.Clamp(LineTextureIndex, 0, 3);
+
+            return EditState.Texture.LineTexture == wanted ? null : tx;
+        }
+
+        return null;
     }
 
     /// <summary>Scan backwards through the committed stream to find the effective texture
@@ -2102,7 +2961,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         if (loadedFile == null) { return false; }
 
-        for (int i = loadedFile.Commands.Count - 1; i >= 0; i--)
+        for (int i = (InsertAt ?? loadedFile.Commands.Count) - 1; i >= 0; i--)
         {
             var cmd = loadedFile.Commands[i].Command;
 
@@ -2137,6 +2996,16 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        // New commands go on the active layer. Drawn onto a hidden one they would vanish as
+        // they are drawn; a locked one is not to be changed.
+        if (LayerManager.ActiveLayer is { } target && (!target.IsVisible || target.IsLocked))
+        {
+            ToolHint = target.IsVisible
+                ? $"Layer \"{target.Name}\" is locked: nothing was drawn. Unlock it, or pick another layer."
+                : $"Layer \"{target.Name}\" is hidden: nothing was drawn. Show it, or pick another layer.";
+            return;
+        }
+
         // Prepend a SELECT COLOR (mode 2) so the stroke honors both user-chosen FG and BG.
         // Mode 2 sets both in one command; fill patterns / text cells use the BG byte.
         {
@@ -2144,16 +3013,56 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             commands.Insert(0, (colorOp, colorOps));
         }
 
-        // Prepend TEXTURE for filled strokes so the UI-picked fill pattern actually
-        // renders on blank files too (mirrors OnEditorPointerReleased).
-        if (ActiveTool.EmitsFilledGeometry)
+        // Prepend TEXTURE so the stroke is drawn with what the UI shows: the fill pattern
+        // for a filled stroke (on blank files too), the line pattern for a line or an outline.
+        if (TextureCommandFor(ActiveTool) is { } tx)
         {
-            var tx = BuildCurrentTextureCommand();
-            if (!IsTextureRedundant(tx))
-            {
-                commands.Insert(0, tx);
-            }
+            commands.Insert(1, tx);
         }
+
+        // The pen size, when the stream is not already at it. It goes behind the SELECT COLOR,
+        // never to the front: a file whose first command is DOMAIN with the default operand
+        // widths starts with the bytes A1 C8, and that is how a Prodigy file is recognised.
+        var pel = LogicalPelCommand();
+
+        if (pel != null)
+        {
+            commands.Insert(1, pel.Value);
+        }
+
+        // X3.110 5.3.2.4.2, Note: with a logical pel of no size every line is solid, whatever
+        // the line texture. The pattern is still written; say why it does not show.
+        bool noPel = pel != null ? PenSize == 0 : EditState.LogicalPel == Vector2.Zero;
+        string? patternNote = ActiveTool.EmitsLineGeometry && LineTextureIndex != 0 && noPel
+            ? "The line pattern needs a pen size above 0: with none, the standard draws every line solid. Raise Pen size in Line / Texture."
+            : null;
+
+        // The canvas shows an earlier frame: the stroke goes into the stream there, and what
+        // is drawn after it stays as it is.
+        if (InsertAt is int at)
+        {
+            var insertion = SelectionEditor.PlanInsert(loadedFile, at, commands);
+
+            if (insertion == null)
+            {
+                ToolHint = "Nothing was drawn: a stroke cannot go in at this frame without changing what is drawn after it. Step to another frame, or to the last one.";
+                return;
+            }
+
+            ExecuteEdit(insertion.Action);
+            insertFrames[insertion.Action] = (at, insertion.After);
+            IsFileDirty = true;
+
+            BuildDrawContext();
+            await ShowEditFrame(insertion.After);
+            SyncTelidrawFromFormat();
+            ToolHint = patternNote ?? ToolHint;
+            return;
+        }
+
+        // Code the commands for this stream: a 7-bit file stays 7-bit, and text is written
+        // where the text set is in force.
+        commands = StreamCoding.ForAppend(loadedFile, commands);
 
         // If the macro recorder is running, also copy each command's raw bytes into the
         // recording buffer. The buffer gets wrapped with DefMacro + End when the user
@@ -2174,6 +3083,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         BuildDrawContext();
         await UpdateCanvas();
         SyncTelidrawFromFormat();
+        ToolHint = patternNote ?? ToolHint;
     }
 
     /// <summary>
@@ -2287,6 +3197,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             _telidrawSourceDirty = false;
             IsFileDirty = true;
 
+            // The history and the selection index into the command list this one replaces.
+            undoManager.Clear();
+            ClearSelection();
+
             BuildDrawContext();
             _ = UpdateCanvas();
         }
@@ -2398,15 +3312,50 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (ActiveTool is TextTool tt)
         {
             tt.OnKeyDown(c);
+            EditorPreview = tt.GetPreview();
+        }
+    }
+
+    private bool _textToolAttributesHooked;
+
+    /// <summary>Redraw the pending-text preview when a Text Attributes control changes, so
+    /// size / rotation / path / spacing edits show before Enter commits the run.</summary>
+    private void HookTextToolAttributes()
+    {
+        if (_textToolAttributesHooked)
+        {
+            return;
+        }
+
+        _textToolAttributesHooked = true;
+        textTool.PropertyChanged += (_, _) =>
+        {
+            if (ActiveTool is TextTool tt && tt.HasInsertionPoint)
+            {
+                EditorPreview = tt.GetPreview();
+            }
+        };
+    }
+
+    /// <summary>Called from code-behind on Backspace while TextTool has an insertion point.</summary>
+    public void OnEditorTextBackspace()
+    {
+        if (ActiveTool is TextTool tt)
+        {
+            tt.Backspace();
+            EditorPreview = tt.GetPreview();
         }
     }
 
     /// <summary>Called from code-behind when Enter is pressed while TextTool is active.</summary>
     public void OnEditorTextCommit()
     {
+        SyncToolContext();
+
         if (ActiveTool is TextTool tt && tt.HasPendingCommit)
         {
             CommitToolCommands(tt.CommitText());
+            EditorPreview = null;
         }
     }
 
@@ -2439,7 +3388,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         if (CurrentFrame < TotalFrames)
         {
-            await RenderToFrame(CurrentFrame); // CurrentFrame is 1-based, so this renders the next frame
+            int shown = CurrentFrame + 1;
+            SetEditFrame(shown);
+            await RenderToFrame(shown - 1);
         }
     }
 
@@ -2453,7 +3404,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         if (CurrentFrame > 1)
         {
-            await RenderToFrame(CurrentFrame - 2); // Go back one frame (CurrentFrame is 1-based)
+            int shown = CurrentFrame - 1;
+            SetEditFrame(shown);
+            await RenderToFrame(shown - 1);
         }
     }
 
@@ -2465,6 +3418,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        SetEditFrame(1);
         await RenderToFrame(0);
     }
 
@@ -2476,6 +3430,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        editFrame = null;
         await RenderToFrame((int)drawContext.TotalFrames);
 
         // Restart blink timer when returning to the final frame
@@ -2556,7 +3511,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         TitleBar = $"{FileName} - {DEFAULT_APP_NAME} [{Program.Version}]";
 
-        BitWidth = loadedFile.Is7Bit ? "7-Bit" : "8-Bit";
+        BitWidth = Telidraw.Editor.StreamCoding.IsSevenBit(loadedFile) ? "7-Bit" : "8-Bit";
         FileSystemType = loadedFile.SystemType.ToString();
 
         await UpdateCanvas();
@@ -2726,7 +3681,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
             TitleBar = $"{FileName} - {DEFAULT_APP_NAME} [{Program.Version}]";
 
-            BitWidth = loadedFile.Is7Bit ? "7-Bit" : "8-Bit";
+            BitWidth = Telidraw.Editor.StreamCoding.IsSevenBit(loadedFile) ? "7-Bit" : "8-Bit";
             FileSystemType = loadedFile.SystemType.ToString();
 
             UpdateDiagnostics(loadedFile);
@@ -2846,6 +3801,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         // AddCommandsAction caller.
         EnsureDefaultLayer();
         LayerManager.SyncAssignments(loadedFile);
+        SyncToolContext();
 
         var (width, height) = GetSize();
 
@@ -2854,11 +3810,38 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         drawContext = new DrawContext(loadedFile, new SixLabors.ImageSharp.Size(width, height));
         drawContext.PaletteAnimationMode = IsPaletteAnimationMode;
         drawContext.Antialias = IsAntialiasEnabled;
+        drawContext.CommandFilter = LayerManager.IsVisible;
 
-        drawContext.OnImageUpdated += () =>
+        // Frame stepping (RenderToFrame) renders on a worker thread, so this callback can run
+        // there. Bound properties must change on the UI thread: besides the bindings, the menu
+        // refreshers hooked to PropertyChanged set control properties directly, and Avalonia
+        // rejects that from any other thread ("The calling thread cannot access this object").
+        // Build the bitmap where the render ran, then hand the result to the UI thread.
+        var context = drawContext;
+
+        context.OnImageUpdated += () =>
         {
-            CurrentFrame = (int)drawContext.CurrentIndex + 1;
-            CanvasImage = drawContext.ToBitmap();
+            int frame = (int)context.CurrentIndex + 1;
+            var bitmap = context.ToBitmap();
+
+            if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            {
+                CurrentFrame = frame;
+                CanvasImage = bitmap;
+                return;
+            }
+
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                // A newer context (file change, edit) replaced this one before the hand-over ran.
+                if (!ReferenceEquals(drawContext, context))
+                {
+                    return;
+                }
+
+                CurrentFrame = frame;
+                CanvasImage = bitmap;
+            });
         };
 
         TotalFrames = (int)drawContext.TotalFrames + 1;
@@ -2868,6 +3851,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private async Task UpdateCanvas()
     {
+        // A full render shows the whole stream: strokes are appended again.
+        editFrame = null;
+
         if (loadedFile == null)
         {
             return;

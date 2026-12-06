@@ -34,6 +34,16 @@ public class DrawContext : IDisposable
 
     public event Action? OnImageUpdated;
 
+    /// <summary>
+    /// When set, a command is drawn only if this returns true for its sequence. Decoding is
+    /// not affected: every command still has the state the whole stream gave it, so leaving
+    /// one out never changes how the others are drawn. An editor uses it to hide layers.
+    /// Null draws everything.
+    /// </summary>
+    public Func<NaplpsSequence, bool>? CommandFilter { get; set; }
+
+    private bool IsShown(NaplpsSequence sequence) => CommandFilter == null || CommandFilter(sequence);
+
     public uint CurrentIndex { get; set; }
 
     public uint TotalFrames { get; set; }
@@ -151,7 +161,10 @@ public class DrawContext : IDisposable
                 clutDirty = true;
             }
 
-            RenderCommand(command, state);
+            if (IsShown(seq))
+            {
+                RenderCommand(command, state);
+            }
 
             if (CurrentIndex == sequenceNumber)
             {
@@ -187,7 +200,7 @@ public class DrawContext : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
 
             var (command, state) = sequence;
-            var drawable = RenderCommand(command, state);
+            var drawable = IsShown(sequence) ? RenderCommand(command, state) : null;
 
             OnImageUpdated?.Invoke();
             CurrentIndex++;
@@ -298,7 +311,10 @@ public class DrawContext : IDisposable
 
         try
         {
-            RenderCommand(seq.Command, seq.State);
+            if (IsShown(seq))
+            {
+                RenderCommand(seq.Command, seq.State);
+            }
         }
         finally
         {
@@ -390,11 +406,19 @@ public class DrawContext : IDisposable
         _lastDisplayedChar = null;
         int idx = 0;
 
-        foreach (var (cmd, cmdState) in NAPLPS.Commands)
+        foreach (var sequence in NAPLPS.Commands)
         {
+            var (cmd, cmdState) = sequence;
+
             if (idx > upToIndex)
             {
                 break;
+            }
+
+            if (!IsShown(sequence))
+            {
+                idx++;
+                continue;
             }
 
             if (cmdState.ScrollEventOccurred)
@@ -914,7 +938,7 @@ public class DrawContext : IDisposable
                 }
             }
 
-            var drawable = RenderCommand(cmd, cmdState);
+            var drawable = IsShown(sequence) ? RenderCommand(cmd, cmdState) : null;
 
             CommandRendered?.Invoke(commandIndex, cmd, Image);
 

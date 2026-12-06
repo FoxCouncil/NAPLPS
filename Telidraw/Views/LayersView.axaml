@@ -37,7 +37,8 @@
 									  ToolTip.Tip="Visible (layer info is saved to .td regardless)"/>
 							<TextBox Grid.Column="1" Text="{Binding Name, Mode=TwoWay}"
 									 Background="Transparent" BorderThickness="0"
-									 VerticalAlignment="Center"/>
+									 VerticalAlignment="Center"
+									 GotFocus="OnLayerNameGotFocus"/>
 						</Grid>
 					</DataTemplate>
 				</ListBox.ItemTemplate>

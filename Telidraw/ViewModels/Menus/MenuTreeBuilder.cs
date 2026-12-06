@@ -15,6 +15,8 @@ public static class MenuTreeBuilder
     {
         Func<MainWindowViewModel, bool> fileLoaded = v => v.IsFileLoaded;
         Func<MainWindowViewModel, bool> macroRecording = v => v.IsMacroRecording;
+        Func<MainWindowViewModel, bool> editing = v => v.IsFileLoaded && v.IsEditorMode;
+        Func<MainWindowViewModel, bool> hasSelection = v => v.HasSelection;
 
         var fileChildren = new List<MenuNode>
         {
@@ -23,9 +25,9 @@ public static class MenuTreeBuilder
             new MenuNode { Header = "Open", Command = vm.OpenCommand, FontAwesomeIcon = "fa-solid fa-folder-open" },
         };
 
-        // Only where the app is served from a site carrying the corpus (the browser build
-        // on GitHub Pages) - the desktop app has a real filesystem instead.
-        if (Telidraw.Services.Shell.BaseUri is not null)
+        // Only where a corpus ships with the app: served next to the browser build on GitHub
+        // Pages, or bundled inside the iOS app. The desktop app has a real filesystem instead.
+        if (Telidraw.Services.Shell.HasExampleCorpus)
         {
             fileChildren.Add(new MenuNode { Header = "Open Example...", Command = vm.OpenExampleCommand, FontAwesomeIcon = "fa-solid fa-images", ToolTip = "Load a .nap from the repository's example corpus" });
         }
@@ -52,8 +54,9 @@ public static class MenuTreeBuilder
             new MenuNode { Header = "Clear Reference Image", Command = vm.ClearReferenceImageCommand, FontAwesomeIcon = "fa-solid fa-ban", IsEnabledFn = v => v.IsReferenceImageLoaded },
         });
 
-        // No process to quit in a browser tab; the command would be a no-op there.
-        if (!OperatingSystem.IsBrowser())
+        // No process to quit in a browser tab; the command would be a no-op there. iOS forbids
+        // apps from quitting themselves: the user leaves via the Home gesture.
+        if (!OperatingSystem.IsBrowser() && !OperatingSystem.IsIOS())
         {
             fileChildren.Add(MenuNode.Separator);
             fileChildren.Add(new MenuNode { Header = "Quit", Command = vm.QuitCommand, FontAwesomeIcon = "fa-solid fa-door-open" });
@@ -73,6 +76,15 @@ public static class MenuTreeBuilder
                 {
                     new MenuNode { Header = "Undo", Command = vm.UndoCommand, Gesture = gestures.Undo, FontAwesomeIcon = "fa-solid fa-rotate-left" },
                     new MenuNode { Header = "Redo", Command = vm.RedoCommand, Gesture = gestures.Redo, FontAwesomeIcon = "fa-solid fa-rotate-right" },
+                    MenuNode.Separator,
+                    new MenuNode { Header = "Cut", Command = vm.CutSelectionCommand, FontAwesomeIcon = "fa-solid fa-scissors", IsEnabledFn = hasSelection },
+                    new MenuNode { Header = "Copy", Command = vm.CopySelectionCommand, FontAwesomeIcon = "fa-solid fa-copy", IsEnabledFn = hasSelection },
+                    new MenuNode { Header = "Paste", Command = vm.PasteCommand, FontAwesomeIcon = "fa-solid fa-paste", IsEnabledFn = editing },
+                    new MenuNode { Header = "Duplicate", Command = vm.DuplicateSelectionCommand, FontAwesomeIcon = "fa-solid fa-clone", IsEnabledFn = hasSelection },
+                    new MenuNode { Header = "Delete", Command = vm.DeleteSelectedCommand, FontAwesomeIcon = "fa-solid fa-trash", IsEnabledFn = hasSelection },
+                    MenuNode.Separator,
+                    new MenuNode { Header = "Select All", Command = vm.SelectAllCommand, FontAwesomeIcon = "fa-solid fa-object-group", IsEnabledFn = editing },
+                    new MenuNode { Header = "Deselect", Command = vm.DeselectCommand, FontAwesomeIcon = "fa-solid fa-object-ungroup", IsEnabledFn = hasSelection },
                     MenuNode.Separator,
                     new MenuNode { Header = "Group Layers" },     // placeholder (no command = disabled)
                     new MenuNode { Header = "Ungroup Layers" }
@@ -140,6 +152,8 @@ public static class MenuTreeBuilder
                     BuildCanvasSizeMenu(vm),
                     BuildDisplayRatioMenu(vm),
                     BuildStretchMenu(vm),
+                    new MenuNode { Header = "Zoom In", Command = vm.ZoomInCommand, FontAwesomeIcon = "fa-solid fa-magnifying-glass-plus", IsEnabledFn = fileLoaded },
+                    new MenuNode { Header = "Zoom Out", Command = vm.ZoomOutCommand, FontAwesomeIcon = "fa-solid fa-magnifying-glass-minus", IsEnabledFn = fileLoaded },
                     new MenuNode { Header = "Fit to Window", Command = vm.FitToWindowCommand, FontAwesomeIcon = "fa-solid fa-expand", IsEnabledFn = fileLoaded },
                     MenuNode.Separator,
                     new MenuNode
@@ -160,7 +174,7 @@ public static class MenuTreeBuilder
                 {
                     new MenuNode { Header = "Help (github.com)", Command = vm.HelpCommand, FontAwesomeIcon = "fa-solid fa-question" },
                     MenuNode.Separator,
-                    new MenuNode { Header = "GitHub Code", Command = vm.GitHubCommand, FontAwesomeIcon = "fa-brand fa-github" },
+                    new MenuNode { Header = "GitHub Code", Command = vm.GitHubCommand, FontAwesomeIcon = "fa-brands fa-github" },
                     MenuNode.Separator,
                     new MenuNode { Header = "About", Command = vm.AboutCommand, FontAwesomeIcon = "fa-solid fa-circle-info" }
                 }

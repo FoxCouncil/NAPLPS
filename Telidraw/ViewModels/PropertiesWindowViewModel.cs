@@ -68,7 +68,7 @@ public partial class PropertiesWindowViewModel : ViewModelBase
             FilePath = fileInfo.FullName,
             FileSize = FormatFileSize(fileInfo.Length),
             SystemType = naplps.SystemType.ToString(),
-            BitWidth = naplps.Is7Bit ? "7-Bit" : "8-Bit",
+            BitWidth = Telidraw.Editor.StreamCoding.IsSevenBit(naplps) ? "7-Bit" : "8-Bit",
             CommandCount = naplps.Commands.Count,
             IsValid = naplps.IsValid,
             ErrorCount = diagnostics.Count(d => d.IsError),

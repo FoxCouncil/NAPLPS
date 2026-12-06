@@ -6,6 +6,12 @@ namespace Telidraw.Editor.Tools;
 /// Interact with the reference image overlay: click-drag anywhere inside the image to
 /// move it, drag the bottom-right corner handle to resize. Commits no NAPLPS commands —
 /// mutates the bound <see cref="ReferenceImage"/> in place so the overlay follows live.
+///
+/// The reference image is not placed in drawing coordinates. Its X, Y, Width and Height are
+/// fractions of the canvas measured from the top-left corner, with the full height counted
+/// as 0.75 (see MainView.UpdateReferenceImagePlacement). Pointer positions arrive in NAPLPS
+/// coordinates, Y upward from the bottom, full height = the display ratio. The tool converts
+/// between the two, so the image is grabbed where it is shown.
 /// </summary>
 public class ReferenceTool : EditorToolBase
 {
@@ -21,10 +27,21 @@ public class ReferenceTool : EditorToolBase
     private float _moveOffsetX;
     private float _moveOffsetY;
 
+    /// <summary>Full canvas height in the reference image's own units.</summary>
+    private const float ImageSpaceHeight = 0.75f;
+
+    /// <summary>A NAPLPS Y (up from the bottom) as a reference-image Y (down from the top).</summary>
+    private static float ToImageY(float normY) => (1f - normY / NaplpsUtils.DisplayRatio) * ImageSpaceHeight;
+
+    /// <summary>A reference-image Y (down from the top) as a NAPLPS Y (up from the bottom).</summary>
+    private static float ToNaplpsY(float imageY) => (1f - imageY / ImageSpaceHeight) * NaplpsUtils.DisplayRatio;
+
     public override void OnPointerPressed(float normX, float normY, bool isRightButton)
     {
         _mode = DragMode.None;
         if (Image == null || isRightButton) { return; }
+
+        normY = ToImageY(normY);
 
         float brX = Image.X + Image.Width;
         float brY = Image.Y + Image.Height;
@@ -49,6 +66,8 @@ public class ReferenceTool : EditorToolBase
     public override void OnPointerMoved(float normX, float normY)
     {
         if (Image == null) { return; }
+
+        normY = ToImageY(normY);
 
         switch (_mode)
         {
@@ -82,12 +101,12 @@ public class ReferenceTool : EditorToolBase
         {
             Shape = PreviewShape.Rectangle,
             X1 = Image.X,
-            Y1 = Image.Y,
+            Y1 = ToNaplpsY(Image.Y),
             X2 = Image.X + Image.Width,
-            Y2 = Image.Y + Image.Height,
+            Y2 = ToNaplpsY(Image.Y + Image.Height),
             IsSelection = true,
         };
-        preview.Handles.Add((Image.X + Image.Width, Image.Y + Image.Height));
+        preview.Handles.Add((Image.X + Image.Width, ToNaplpsY(Image.Y + Image.Height)));
         return preview;
     }
 }

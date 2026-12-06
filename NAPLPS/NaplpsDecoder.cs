@@ -39,6 +39,13 @@ public sealed class NaplpsDecoder
     /// </summary>
     public bool Is7Bit { get; private set; } = true;
 
+    /// <summary>
+    /// True when the stream ended inside a macro, DRCS or texture definition that no END
+    /// closed. The state shows no open definition then (its buffer is flushed so the bytes
+    /// are kept), but the bytes do: anything appended to them is read as more of the body.
+    /// </summary>
+    public bool EndedInsideDefinition { get; private set; }
+
     /// <summary>Last spacing character parsed, so a following REPEAT can advance the pen.</summary>
     private char? _lastCharForRepeat;
 
@@ -494,6 +501,8 @@ public sealed class NaplpsDecoder
     /// </summary>
     private void FlushOpenDefinitionBuffers(List<NaplpsSequence> commands)
     {
+        EndedInsideDefinition = State.MacroBeingDefined != null || State.DrcsStartCode != null || State.TextureBeingDefined != null;
+
         if (State.MacroBeingDefined != null)
         {
             State.MacroBeingDefined = null;

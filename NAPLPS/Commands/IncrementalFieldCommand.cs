@@ -43,12 +43,19 @@ public class IncrementalFieldCommand : GeometricDrawingCommandBase
         state.Field = new NaplpsField(Origin, Dimensions);
 
         // X3.110 5.3.3.6.2: "The drawing point is set to the origin of the field after FIELD
-        // has been executed." Device-verified on MVDI twice: the Eaasy Sabre button labels
-        // (our text was exactly one field height too high when the pen was placed at the top
-        // edge) and the FLDPOS probe (the first text row draws on the origin row of a tall
-        // field). Gated to Prodigy: the historical generic behavior places the pen at the
-        // top edge computed with absolute dimensions, and generic content (icosamp) is
-        // authored against it.
+        // has been executed." INCREMENTAL POINT starts there (5.3.3.6.3), for every system.
+        // The icon rasters of icosamp.nap, MEMRA2.NAP and memra3.nap show it: each has its
+        // origin on the bottom-left corner of a field 32 pels wide, a pel of (+1/512, +1/512)
+        // and 32 rows of 32 pels, bottom row first, as a Windows icon is stored. From the
+        // origin the rows walk up and fit. From anywhere else they do not.
+        state.DrawingPoint = Origin;
+
+        // The text cursor. Device-verified on MVDI twice that it goes to the origin too: the
+        // Eaasy Sabre button labels (our text was exactly one field height too high when the
+        // pen was placed at the top edge) and the FLDPOS probe (the first text row draws on
+        // the origin row of a tall field). Gated to Prodigy: the historical generic behavior
+        // places the cursor at the top edge computed with absolute dimensions, and the text
+        // of generic content is authored against it.
         if (state.SystemType == NaplpsSystemType.Prodigy)
         {
             state.Pen = Origin;
@@ -59,9 +66,5 @@ public class IncrementalFieldCommand : GeometricDrawingCommandBase
             pen.Y = Origin.Y + Math.Abs(Dimensions.Y);
             state.Pen = pen;
         }
-
-        // 5.3.3.6.2 sets the DRAWING POINT, not just the text cursor - INCREMENTAL POINT
-        // rasters from the drawing point, so a stale unsynced value skews the whole bitmap.
-        state.SyncAfterTextMove();
     }
 }

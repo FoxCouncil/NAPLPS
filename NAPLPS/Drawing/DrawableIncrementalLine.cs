@@ -26,55 +26,80 @@ public class DrawableIncrementalLine : Drawable, IDrawable
             return;
         }
 
-        // Get starting position from current pen + offset
-        var startPos = state.Pen;
-        startPos.X += _command.StartOffset.X;
-        startPos.Y += _command.StartOffset.Y;
+        // The line starts at the drawing point itself: the command's first operand is the
+        // step size, not an offset (X3.110 5.3.3.6.4).
+        //
+        // Walk in normalized space and map every vertex on its own. Mapping one step to whole
+        // pixels and adding those up compounds the rounding: a 1/256 step is 3.75 px on a
+        // 768-line canvas, drawn as 4, and a hundred of them come out 7% too tall.
+        float x = state.Pen.X;
+        float y = state.Pen.Y;
 
-        var startPoint = ConvertNormalizedToPoint(size, startPos.X, startPos.Y);
-        float currentX = startPoint.X;
-        float currentY = startPoint.Y;
+        var previous = ToPointF(size, x, y);
 
         // Get pen color
         var (fgColor, _) = GetISColorFromState(state);
+
+        // X3.110 5.3.3.6.4: every step with the draw flag on draws a line "in the current line
+        // texture" from the drawing point before the step to the one after it, so the dot and
+        // dash pattern starts again at each vertex. 5.3.2.4.2: every vertex of an incremental
+        // line is plotted, whatever the texture.
+        var pelPattern = DrawableLine.PelDashPattern(state.Texture.LineTexture);
+
+        if (pelPattern != null)
+        {
+            var gapColor = TextureGapColor(state);
+
+            foreach (var segment in _command.Segments)
+            {
+                x += segment.Dx;
+                y += segment.Dy;
+
+                var next = ToPointF(size, x, y);
+
+                if (segment.Draw)
+                {
+                    PlotTexturedStrokes(image, [previous, next], asSet: false, pelPattern, fgColor, gapColor, size);
+                }
+
+                previous = next;
+            }
+
+            return;
+        }
 
         // Rectangular pel sweep with sign-aware offsets
         var (dxMin, dxMax, dyMin, dyMax) = GetPelOffsets(size);
 
         var hulls = new List<PointF[]>();
 
-        image.Mutate(ctx =>
+        foreach (var segment in _command.Segments)
         {
-            foreach (var segment in _command.Segments)
+            x += segment.Dx;
+            y += segment.Dy;
+
+            var next = ToPointF(size, x, y);
+
+            if (segment.Draw)
             {
-                // Dx and Dy are in normalized coordinate space with correct sign
-                // Convert to screen pixel displacement
-                var (dx, dy) = ConvertNormalizedToScreenScale(size, segment.Dx, segment.Dy);
-
-                // Note: Y is inverted in screen coordinates
-                float nextX = currentX + dx;
-                float nextY = currentY - dy;
-
-                if (segment.Draw)
-                {
-                    var p1 = new PointF(currentX, currentY);
-                    var p2 = new PointF(nextX, nextY);
-                    var hull = DrawableLine.ConvexHullOfSweptPel(p1, p2, dxMin, dxMax, dyMin, dyMax);
-                    hulls.Add(hull);
-                }
-
-                currentX = nextX;
-                currentY = nextY;
+                hulls.Add(DrawableLine.ConvexHullOfSweptPel(previous, next, dxMin, dxMax, dyMin, dyMax));
             }
-        });
+
+            previous = next;
+        }
 
         foreach (var h in hulls)
         {
             FillShape(image, h, fgColor);
         }
 
-        // Update pen position to last point (convert back to normalized)
-        var (normX, normY) = ConvertScreenToNormalizedF(size, currentX, currentY);
-        state.Pen = new Vector3(normX, normY, 0);
+        // No pen write-back: `state` is this command's own snapshot, reused on every redraw.
+        // The command advanced the drawing point when it was decoded.
+    }
+
+    private static PointF ToPointF(Size size, float normalizedX, float normalizedY)
+    {
+        var point = ConvertNormalizedToPoint(size, normalizedX, normalizedY);
+        return new PointF(point.X, point.Y);
     }
 }

@@ -19,6 +19,8 @@ public class PolygonTool : EditorToolBase
 
     public override bool EmitsFilledGeometry => IsFilled;
 
+    public override bool EmitsLineGeometry => !IsFilled;
+
     private readonly List<(float X, float Y)> _vertices = [];
 
     /// <summary>Set by code-behind from PointerPressedEventArgs.ClickCount.</summary>
@@ -27,6 +29,16 @@ public class PolygonTool : EditorToolBase
     /// <summary>Set by the VM before a press when Ctrl is held; bypasses the close-on-snap
     /// behavior so the user can place a vertex on top of the origin.</summary>
     public bool ForceAddVertex { get; set; }
+
+    /// <summary>
+    /// Set by the VM before a press when the input is touch or pen. A vertex then lands
+    /// where the stylus lifts instead of where it touches down, so the user can drag the
+    /// rubber band into place before committing the point. Mouse input keeps press-to-place.
+    /// </summary>
+    public bool PlaceOnRelease { get; set; }
+
+    /// <summary>Number of vertices placed so far in the in-progress polygon.</summary>
+    public int VertexCount => _vertices.Count;
 
     /// <summary>Normalized-coord radius around the first vertex that snaps the free end
     /// closed. 0.02 ≈ 12 screen pixels on a 640-wide canvas — easy to hit without being
@@ -63,6 +75,16 @@ public class PolygonTool : EditorToolBase
             return;
         }
 
+        if (PlaceOnRelease)
+        {
+            // Touch/pen: only track the stroke here; the release decides between adding
+            // a vertex and closing on the origin.
+            CurrentX = normX;
+            CurrentY = normY;
+            IsDragging = true;
+            return;
+        }
+
         // Close-on-snap: clicking inside the snap radius closes the polygon instead of
         // dropping another vertex. Ctrl forces a real add for the rare case the user
         // actually wants a vertex on top of the origin.
@@ -95,6 +117,20 @@ public class PolygonTool : EditorToolBase
         }
     }
 
+    public override void AbortGesture()
+    {
+        // The press that is given up moved the free end of the rubber band to the pointer.
+        // Put it back on the last vertex, so nothing points at where the finger was.
+        _shouldFinalize = false;
+
+        if (_vertices.Count > 0)
+        {
+            (CurrentX, CurrentY) = _vertices[^1];
+        }
+
+        base.AbortGesture();
+    }
+
     public override void Reset()
     {
         _vertices.Clear();
@@ -111,12 +147,33 @@ public class PolygonTool : EditorToolBase
             return Finalize();
         }
 
+        if (PlaceOnRelease)
+        {
+            if (!ForceAddVertex && NearFirstVertex(normX, normY))
+            {
+                return Finalize();
+            }
+
+            _vertices.Add((normX, normY));
+            CurrentX = normX;
+            CurrentY = normY;
+            return [];
+        }
+
         if (ClickCount < 2 || _vertices.Count < 3)
         {
             // Not finalizing yet
             return [];
         }
 
+        return Finalize();
+    }
+
+    /// <summary>Close and emit the in-progress polygon now (the on-canvas Finish button).
+    /// Returns no commands, and clears the vertices, when fewer than three are placed.</summary>
+    public List<(byte opcode, NaplpsOperands operands)> FinishNow()
+    {
+        _shouldFinalize = false;
         return Finalize();
     }
 
@@ -131,26 +188,33 @@ public class PolygonTool : EditorToolBase
         var commands = new List<(byte opcode, NaplpsOperands operands)>();
 
         // Move pen to first vertex
-        commands.Add(NaplpsCommandBuilder.BuildPointSetAbsolute(_vertices[0].X, _vertices[0].Y));
+        float penX = Snap(_vertices[0].X), penY = Snap(_vertices[0].Y);
+        commands.Add(NaplpsCommandBuilder.BuildPointSetAbsolute(penX, penY, MultiByteValue));
 
-        // Build polygon with relative vertices from first point
+        // Each vertex is coded as a displacement from the one before. Measure it from where
+        // the decoder will really be (the sum of the displacements already coded), not from
+        // the vertex the user clicked: otherwise every vertex adds its own rounding error and
+        // a 30-vertex polygon ends up 15 steps out of place.
         var relativeVerts = new Vector3[_vertices.Count - 1];
 
         for (int i = 1; i < _vertices.Count; i++)
         {
-            relativeVerts[i - 1] = new Vector3(
-                _vertices[i].X - _vertices[i - 1].X,
-                _vertices[i].Y - _vertices[i - 1].Y,
-                0);
+            float dx = Snap(_vertices[i].X - penX);
+            float dy = Snap(_vertices[i].Y - penY);
+
+            relativeVerts[i - 1] = new Vector3(dx, dy, 0);
+
+            penX += dx;
+            penY += dy;
         }
 
         if (IsFilled)
         {
-            commands.Add(NaplpsCommandBuilder.BuildPolygonFilled(relativeVerts));
+            commands.Add(NaplpsCommandBuilder.BuildPolygonFilled(relativeVerts, MultiByteValue));
         }
         else
         {
-            commands.Add(NaplpsCommandBuilder.BuildPolygonOutlined(relativeVerts));
+            commands.Add(NaplpsCommandBuilder.BuildPolygonOutlined(relativeVerts, MultiByteValue));
         }
 
         _vertices.Clear();
@@ -179,13 +243,11 @@ public class PolygonTool : EditorToolBase
         // Add current mouse position as a live preview vertex
         preview.Points.Add((CurrentX, CurrentY));
 
-        // Once closing is possible, draw the origin as a handle so the user can see the
-        // snap target. If the cursor is currently snapped, CurrentX/Y already equals
-        // vertex[0], so the preview polyline visibly closes the shape.
-        if (_vertices.Count >= 3)
-        {
-            preview.Handles.Add(_vertices[0]);
-        }
+        // The origin is drawn as a handle. It marks where the polygon starts: a tap leaves no
+        // rubber band behind, so without it one placed vertex shows nothing. Once three
+        // vertices are placed it is also the snap target: if the cursor is currently snapped,
+        // CurrentX/Y already equals vertex[0], so the preview polyline visibly closes the shape.
+        preview.Handles.Add(_vertices[0]);
 
         return preview;
     }

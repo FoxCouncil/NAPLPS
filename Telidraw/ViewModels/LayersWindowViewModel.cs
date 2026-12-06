@@ -50,15 +50,17 @@ public partial class LayersWindowViewModel : ViewModelBase
     private void MoveLayerUp(LayerInfo? layer)
     {
         if (layer == null) { return; }
-        var idx = Layers.IndexOf(layer);
-        if (idx > 0) { Layers.Move(idx, idx - 1); }
+
+        // Earlier in the list is earlier in the drawing order: further back in the picture.
+        manager.RequestMove(layer, -1);
     }
 
     [RelayCommand]
     private void MoveLayerDown(LayerInfo? layer)
     {
         if (layer == null) { return; }
-        var idx = Layers.IndexOf(layer);
-        if (idx >= 0 && idx < Layers.Count - 1) { Layers.Move(idx, idx + 1); }
+
+        // Later in the list is later in the drawing order: further forward in the picture.
+        manager.RequestMove(layer, 1);
     }
 }

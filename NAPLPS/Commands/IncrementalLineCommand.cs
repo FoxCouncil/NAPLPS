@@ -4,7 +4,14 @@ namespace NAPLPS.Commands;
 
 /// <summary>
 /// INCREMENTAL LINE (0x3A) - Defines a scribble which is an efficient representation
-/// for certain types of polylines such as a signature.
+/// for certain types of polylines such as a signature (X3.110 5.3.3.6.4).
+///
+/// The first multi-value operand is the step size (dx, dy), as signed displacements. The
+/// string operand that follows is a run of two-bit move values, three to a byte, read b6 to
+/// b1 (Table 16): 01 steps dx, 10 steps dy, 11 steps both, and 00 makes the next value a
+/// modify instruction (Table 17): 00 changes the draw flag, 01 the sign of dx, 10 the sign of
+/// dy, 11 both signs. The line starts at the current drawing point, with the draw flag on,
+/// and leaves the drawing point at its end.
 /// </summary>
 [AddCommand(240, "Incremental Line", "Efficient polyline via 2-bit motion codes (signatures, scribbles).", Category = CommandCategory.Incremental, DslKeyword = "scribble")]
 public class IncrementalLineCommand : GeometricDrawingCommandBase
@@ -12,7 +19,8 @@ public class IncrementalLineCommand : GeometricDrawingCommandBase
     public static new readonly NaplpsOperandType OperandType = NaplpsOperandType.MultiValueAndString;
 
     /// <summary>
-    /// The starting offset (dx, dy) from current pen position.
+    /// The step size (dx, dy): how far one move value advances the drawing point on each
+    /// axis. The name is historical; it is not an offset applied to the start of the line.
     /// </summary>
     public Vector3 StartOffset { get; }
 
@@ -36,140 +44,124 @@ public class IncrementalLineCommand : GeometricDrawingCommandBase
 
         IsValid = true;
 
-        // First operand is a multi-value operand for dx, dy step size
-        var vertices = ProcessVertices(operands);
-        if (vertices.Count > 0)
+        StartOffset = ReadStep(this, operands);
+        Segments.AddRange(ParseMotion(operands, State.MultiByteValue, StartOffset.X, StartOffset.Y, polygon: false));
+
+        // The path, for hit-testing and bounds, and the drawing point left at its end.
+        SetPen(State.Pen);
+
+        foreach (var segment in Segments)
         {
-            StartOffset = vertices[0];
+            MovePen(new Vector3(segment.Dx, segment.Dy, 0));
         }
-
-        // Parse the string portion for motion codes
-        ParseMotionCodes(operands, vertices.Count > 0 ? GetOperandByteCount(vertices[0]) : 0);
     }
 
-    private int GetOperandByteCount(Vector3 vertex)
+    /// <summary>The step size operand: the first coordinate of the command. A short operand
+    /// is zero-filled, as for every multi-value operand.</summary>
+    internal static Vector3 ReadStep(GeometricDrawingCommandBase command, NaplpsOperands operands)
     {
-        // A multi-value coordinate packs X and Y interleaved into the same
-        // bytes: one (dx, dy) pair occupies MultiByteValue bytes total.
-        return State.MultiByteValue;
+        int width = Math.Min(command.State.MultiByteValue, operands.Count);
+        return command.ProcessVertices(operands[..width]).FirstOrDefault();
     }
 
-    private void ParseMotionCodes(NaplpsOperands operands, int startOffset)
+    /// <summary>
+    /// Decode the move values that follow the step size operand (Tables 16 and 17).
+    /// With <paramref name="polygon"/> set, the two INCREMENTAL POLYGON exceptions that touch
+    /// decoding apply (5.3.3.6.5): the draw flag is always on, and a change-draw-flag
+    /// instruction is a null whose following value is itself the modify instruction.
+    /// </summary>
+    internal static List<MotionSegment> ParseMotion(NaplpsOperands operands, int stepBytes, float dx, float dy, bool polygon)
     {
-        // Build bit buffer from remaining operands
-        var bitBuffer = new List<bool>();
+        var segments = new List<MotionSegment>();
 
-        // Skip the multi-value operand bytes
-        int skipBytes = Math.Min(startOffset, operands.Count);
-        for (int i = skipBytes; i < operands.Count; i++)
+        int byteIndex = Math.Min(stepBytes, operands.Count);
+        int valueInByte = 0; // 0..2: b6-b5, b4-b3, b2-b1
+
+        int Next()
         {
-            byte b = operands[i];
-            // Each data byte has 6 usable bits
-            for (int bit = 5; bit >= 0; bit--)
+            if (byteIndex >= operands.Count)
             {
-                bitBuffer.Add((b & (1 << bit)) != 0);
+                return -1;
             }
+
+            int value = (operands[byteIndex] >> (4 - 2 * valueInByte)) & 0b11;
+
+            if (++valueInByte == 3)
+            {
+                valueInByte = 0;
+                byteIndex++;
+            }
+
+            return value;
         }
 
-        // The dx and dy step sizes are fixed from the first multi-value operand
-        float dx = StartOffset.X;
-        float dy = StartOffset.Y;
-
-        // Sign tracking: starts positive, can be reversed by meta opcodes
         int signDx = 1;
         int signDy = 1;
+        bool draw = true;
 
-        // Draw flag starts ON
-        bool drawFlag = true;
-
-        int bitIndex = 0;
-
-        while (bitIndex + 2 <= bitBuffer.Count)
+        while (true)
         {
-            int code = (bitBuffer[bitIndex] ? 2 : 0) + (bitBuffer[bitIndex + 1] ? 1 : 0);
-            bitIndex += 2;
+            int move = Next();
 
-            switch (code)
+            if (move < 0)
             {
-                case 0b00:
-                {
-                    // Meta opcode: read another 2-bit sub-opcode
-                    if (bitIndex + 2 > bitBuffer.Count)
-                    {
-                        // Not enough bits for sub-opcode, stop parsing
-                        return;
-                    }
-
-                    int subCode = (bitBuffer[bitIndex] ? 2 : 0) + (bitBuffer[bitIndex + 1] ? 1 : 0);
-                    bitIndex += 2;
-
-                    switch (subCode)
-                    {
-                        case 0b00:
-                        {
-                            drawFlag = !drawFlag;
-                        }
-                        break;
-
-                        case 0b01:
-                        {
-                            signDx = -signDx;
-                        }
-                        break;
-
-                        case 0b10:
-                        {
-                            signDy = -signDy;
-                        }
-                        break;
-
-                        case 0b11:
-                        {
-                            signDx = -signDx;
-                            signDy = -signDy;
-                        }
-                        break;
-                    }
-                }
-                break;
-
-                case 0b01:
-                {
-                    // Move dx in x direction only
-                    Segments.Add(new MotionSegment
-                    {
-                        Draw = drawFlag,
-                        Dx = signDx * dx,
-                        Dy = 0
-                    });
-                }
-                break;
-
-                case 0b10:
-                {
-                    // Move dy in y direction only
-                    Segments.Add(new MotionSegment
-                    {
-                        Draw = drawFlag,
-                        Dx = 0,
-                        Dy = signDy * dy
-                    });
-                }
-                break;
-
-                case 0b11:
-                {
-                    // Move dx and dy simultaneously
-                    Segments.Add(new MotionSegment
-                    {
-                        Draw = drawFlag,
-                        Dx = signDx * dx,
-                        Dy = signDy * dy
-                    });
-                }
                 break;
             }
+
+            if (move == 0b00)
+            {
+                int modify = Next();
+
+                while (polygon && modify == 0b00)
+                {
+                    modify = Next();
+                }
+
+                if (modify < 0)
+                {
+                    break;
+                }
+
+                switch (modify)
+                {
+                    case 0b00:
+                    {
+                        draw = !draw;
+                    }
+                    break;
+
+                    case 0b01:
+                    {
+                        signDx = -signDx;
+                    }
+                    break;
+
+                    case 0b10:
+                    {
+                        signDy = -signDy;
+                    }
+                    break;
+
+                    case 0b11:
+                    {
+                        signDx = -signDx;
+                        signDy = -signDy;
+                    }
+                    break;
+                }
+
+                continue;
+            }
+
+            segments.Add(new MotionSegment
+            {
+                Draw = draw,
+                Dx = (move & 0b01) != 0 ? signDx * dx : 0,
+                Dy = (move & 0b10) != 0 ? signDy * dy : 0
+            });
         }
+
+        return segments;
     }
 
     public struct MotionSegment

@@ -66,11 +66,49 @@ public static class Shell
     public static MainWindowViewModel? MainViewModel { get; set; }
 
     /// <summary>
+    /// A stylus held above the screen without touching it (Apple Pencil on an iPad that
+    /// supports hover). Avalonia does not report this, so the platform head takes it from the
+    /// OS and raises it here. Arguments: the position in the coordinates of the top level,
+    /// and false when the stylus has left (or touched down: contact has its own events).
+    /// </summary>
+    public static event Action<Avalonia.Point, bool>? StylusHover;
+
+    /// <summary>
+    /// The pressure (0..1, as Avalonia reports it) of a stylus pressed with average force. A
+    /// stroke made at this pressure is drawn at exactly the chosen pen size.
+    ///
+    /// On iOS Avalonia reports UITouch.force divided by UITouch.maximumPossibleForce, and UIKit
+    /// defines a force of 1.0 as "the force of an average touch". So the value is one over
+    /// the maximum possible force. The iOS head reads that from the first Pencil touch and
+    /// sets it here. Until then the value for iOS comes from the maximum an Apple Pencil is
+    /// widely reported to give, 4.1667; UIKit's documentation states no number. On the other
+    /// platforms nothing says what an average force is: the middle of the range is taken.
+    /// </summary>
+    public static double NominalStylusPressure { get; set; } = OperatingSystem.IsIOS() ? 1.0 / 4.1667 : 0.5;
+
+    /// <summary>Called by a platform head, on the UI thread.</summary>
+    public static void RaiseStylusHover(Avalonia.Point position, bool hovering)
+    {
+        StylusHover?.Invoke(position, hovering);
+    }
+
+    /// <summary>
     /// Where the app is served from, when it is served at all: the browser head sets this
     /// to the page URL before Avalonia starts. Null on desktop. Site-relative resources
     /// (the example corpus manifest) resolve against it.
     /// </summary>
     public static Uri? BaseUri { get; set; }
+
+    /// <summary>
+    /// A local directory holding the example corpus, when the host ships one on disk: the
+    /// iOS head sets this to the Examples folder inside its app bundle. The directory is the
+    /// corpus root's parent, so entries keep their repo-relative "Examples/..." paths. Takes
+    /// precedence over <see cref="BaseUri"/> for the example picker. Null elsewhere.
+    /// </summary>
+    public static string? BundledExamplesDirectory { get; set; }
+
+    /// <summary>True when the example picker has a corpus to read, bundled or served.</summary>
+    public static bool HasExampleCorpus => BundledExamplesDirectory is not null || BaseUri is not null;
 
     /// <summary>A query parameter from <see cref="BaseUri"/>, unescaped, or null.</summary>
     public static string? GetBaseUriQueryParam(string name)

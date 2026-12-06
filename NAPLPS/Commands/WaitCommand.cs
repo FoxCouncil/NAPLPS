@@ -21,8 +21,10 @@ public class WaitCommand : NaplpsCommand
             return;
         }
 
-        // Wait command requies a fixed format byte, and it must be 92, 0x5C, 01011100
-        if (operands[0] != 92)
+        // X3.110 5.3.2.8.2, Figure 28: the six data bits of the fixed format byte are
+        // 0 1 1 1 0 0. That byte is 5/12 in a 7-bit stream and 13/12 in an 8-bit one; any
+        // other bit combination makes the command a null operation.
+        if ((operands[0] & 0x3F) != 0x1C)
         {
             IsValid = false;
 

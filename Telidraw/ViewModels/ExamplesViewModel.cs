@@ -7,10 +7,11 @@ using Telidraw.Services;
 namespace Telidraw.ViewModels;
 
 /// <summary>
-/// Drives the Open Example dialog: fetches the site's example-corpus manifest
-/// (examples.json, written by the Pages build next to the WASM bundle) and lets the
-/// user pick a .nap to load. Browser-only in practice - the manifest resolves against
-/// <see cref="Shell.BaseUri"/>, which only the browser head sets.
+/// Drives the Open Example dialog: lists the example corpus and lets the user pick a
+/// .nap to load. The list comes from the app bundle when the host ships the corpus on
+/// disk (<see cref="Shell.BundledExamplesDirectory"/>, iOS), otherwise from the site's
+/// manifest (examples.json, written by the Pages build next to the WASM bundle), which
+/// resolves against <see cref="Shell.BaseUri"/>, which only the browser head sets.
 /// </summary>
 public partial class ExamplesViewModel : ObservableObject
 {
@@ -53,6 +54,12 @@ public partial class ExamplesViewModel : ObservableObject
 
     public async Task LoadAsync()
     {
+        if (Shell.BundledExamplesDirectory is { } bundleRoot)
+        {
+            LoadFromBundle(bundleRoot);
+            return;
+        }
+
         if (Shell.BaseUri is not { } baseUri)
         {
             Status = "No example corpus available here.";
@@ -69,21 +76,48 @@ public partial class ExamplesViewModel : ObservableObject
             using var doc = JsonDocument.Parse(json);
             var paths = doc.RootElement.EnumerateArray().Select(e => e.GetString()).OfType<string>().ToArray();
 
-            Examples.Clear();
-
-            foreach (var path in paths)
-            {
-                // Manifest entries are repo-relative ("Examples/blinky.nap"); display them
-                // without the shared prefix.
-                var name = path.StartsWith("Examples/", StringComparison.OrdinalIgnoreCase) ? path["Examples/".Length..] : path;
-                Examples.Add(new ExampleEntry(name, path));
-            }
-
-            Status = $"{Examples.Count} examples from the repository corpus.";
+            Fill(paths);
         }
         catch (Exception ex)
         {
             Status = $"Could not load the example list: {ex.Message}";
         }
+    }
+
+    private void LoadFromBundle(string bundleRoot)
+    {
+        try
+        {
+            var corpus = IOPath.Combine(bundleRoot, "Examples");
+
+            // Same set and order as the Pages manifest: every .nap under Examples, any case,
+            // sorted by repo-relative path.
+            var paths = Directory.EnumerateFiles(corpus, "*", SearchOption.AllDirectories)
+                .Where(f => IOPath.GetExtension(f).Equals(".nap", StringComparison.OrdinalIgnoreCase))
+                .Select(f => IOPath.GetRelativePath(bundleRoot, f).Replace('\\', '/'))
+                .OrderBy(p => p, StringComparer.Ordinal)
+                .ToArray();
+
+            Fill(paths);
+        }
+        catch (Exception ex)
+        {
+            Status = $"Could not load the example list: {ex.Message}";
+        }
+    }
+
+    private void Fill(IEnumerable<string> paths)
+    {
+        Examples.Clear();
+
+        foreach (var path in paths)
+        {
+            // Entries are repo-relative ("Examples/blinky.nap"); display them without the
+            // shared prefix.
+            var name = path.StartsWith("Examples/", StringComparison.OrdinalIgnoreCase) ? path["Examples/".Length..] : path;
+            Examples.Add(new ExampleEntry(name, path));
+        }
+
+        Status = $"{Examples.Count} examples from the repository corpus.";
     }
 }

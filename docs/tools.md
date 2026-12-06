@@ -41,7 +41,7 @@ Test categories:
 |---|---|
 | *(default)* | Unit tests: parse, encode, decode, Telidraw compile, each opcode |
 | `RoundTrip` | Headline: for every `.nap` in `Examples/`, load, decompile to `.td`, recompile, assert byte-equal to original |
-| `VR` | Visual regression: render every example to APNG, byte-compare against the baseline in `NAPLPSTests/Visual/Baselines/` |
+| `VR` | Visual regression: render every example to APNG, byte-compare against the baseline in `NAPLPSTests/Visual/Baselines/`. Also scores every Prodigy page against a frame from the real Prodigy decoder (see [Device references](#device-references)) |
 | `Diag` | Exploratory one-off probes, always skipped in normal runs. Don't commit long-term Diag tests; they're scratch. |
 
 ## The 5 invariants ✅
@@ -69,6 +69,11 @@ NAPLPSTests/
     VisualTestContext.cs          - rendering + comparison
     Baselines/                    - curated APNG reference images
       <filename>.nap.apng         - one per example
+    DeviceReferenceTest.cs        - scores Prodigy pages against the real decoder
+    MvdiCapture.cs                - runs the real decoder in DOSBox-X
+    DeviceReferences/             - frames from the real Prodigy decoder
+      <filename>.nap.png          - one per Prodigy example, 640 by 480
+      scores.txt                  - differing pixels per page, the accepted state
     (generated at test time:)
     bin/Debug/net10.0/VisualRegression/
       Actuals/                    - newest rendered output
@@ -104,6 +109,37 @@ Don't blanket-accept all new baselines. Review each one. Committing a regression
 ### When you change rendering
 
 Changes that touch `NAPLPS/Drawing/*.cs` will probably affect the VR baselines. Run VR locally before commit, fix any regressions, and commit baseline updates alongside the rendering change in the same commit.
+
+### Device references
+
+The Prodigy client did not draw NAPLPS itself. It loaded the Microstar MVDI decoder with a screen driver. `NAPLPSTests/Visual/DeviceReferences/` holds one frame per Prodigy example as that decoder left it on the screen, 640 by 480. `scores.txt` holds, for each page, the number of pixels in which this library's final frame differs from the device's.
+
+`DeviceReferenceTest` runs with the `VR` category. It renders every page that has a reference and compares the count with the recorded score:
+
+- A page that is **further** from the device than recorded fails the test.
+- A page that is **closer** than recorded, or has no score, makes the test `Inconclusive`. Accept the new scores:
+
+```bash
+cp NAPLPSTests/bin/Debug/net10.0/DeviceRegression/scores.txt \
+   NAPLPSTests/Visual/DeviceReferences/scores.txt
+```
+
+`DeviceRegression/summary.txt` lists the pages that moved.
+
+#### Capturing frames from the real decoder
+
+The frames come from the decoder's stand-alone page viewer, run in DOSBox-X. The viewer is not in this repository. You need:
+
+- DOSBox-X on the `PATH`, or its path in `NAPLPS_DOSBOX`.
+- A folder with `MVDI.COM`, `MVDI.PLP`, `VGA640.SCR` and `PBO.EXE`, named in `NAPLPS_MVDI_DIR`.
+
+```bash
+NAPLPS_MVDI_DIR=/path/to/viewer dotnet test NAPLPSTests/NAPLPSTests.csproj --filter "FullyQualifiedName~DeviceReferenceTest"
+```
+
+With `NAPLPS_MVDI_DIR` set, the test first plays every Prodigy example in the viewer. No window opens. The corpus takes about 8 minutes. Set `NAPLPS_MVDI_CAPTURE=missing` as well to play only the examples that have no reference yet. Frames that are new, or that differ from their reference, go to `DeviceRegression/Captured/`. Review them and copy the right ones into `Visual/DeviceReferences/`.
+
+`VGA640.SCR` is the same file as the client's `DRIVER.SCR`. `MVDI.PLP` is the viewer's build of the decoder. The client's own build, `VDIPLP.TTX`, does not load in the viewer.
 
 ## Round-trip test 🔁
 

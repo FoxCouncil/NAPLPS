@@ -16,6 +16,8 @@ public class RectangleTool : EditorToolBase
 
     public override bool EmitsFilledGeometry => IsFilled;
 
+    public override bool EmitsLineGeometry => !IsFilled;
+
     public override void OnPointerPressed(float normX, float normY, bool isRightButton)
     {
         StartX = normX;
@@ -56,22 +58,31 @@ public class RectangleTool : EditorToolBase
     {
         IsDragging = false;
 
-        // Rectangle dimensions are relative to the pen position
-        float width = normX - StartX;
-        float height = normY - StartY;
+        // Rectangle dimensions are relative to the pen position. Measure them from where
+        // the pen will really be once the start is coded, so the far corner lands on the
+        // release point.
+        float startX = Snap(StartX), startY = Snap(StartY);
+        float width = Snap(normX - startX);
+        float height = Snap(normY - startY);
+
+        // A tap, or a drag shorter than one coordinate step: there is no rectangle to draw.
+        if (width == 0 && height == 0)
+        {
+            return [];
+        }
 
         var commands = new List<(byte opcode, NaplpsOperands operands)>
         {
-            NaplpsCommandBuilder.BuildPointSetAbsolute(StartX, StartY)
+            NaplpsCommandBuilder.BuildPointSetAbsolute(startX, startY, MultiByteValue)
         };
 
         if (IsFilled)
         {
-            commands.Add(NaplpsCommandBuilder.BuildRectangleFilled(width, height));
+            commands.Add(NaplpsCommandBuilder.BuildRectangleFilled(width, height, MultiByteValue));
         }
         else
         {
-            commands.Add(NaplpsCommandBuilder.BuildRectangleOutlined(width, height));
+            commands.Add(NaplpsCommandBuilder.BuildRectangleOutlined(width, height, MultiByteValue));
         }
 
         return commands;

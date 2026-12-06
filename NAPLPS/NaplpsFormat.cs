@@ -27,6 +27,14 @@ public partial class NaplpsFormat
 
     public bool Is7Bit => _decoder?.Is7Bit ?? true;
 
+    /// <summary>
+    /// True when the decoded stream ended inside a macro, DRCS or texture definition that no
+    /// END closed (a trailer byte, a truncated file). A command appended to such a stream is
+    /// part of that definition once the bytes are decoded again, whatever
+    /// <see cref="AddCommand"/> made of it in memory. An editor has to write END first.
+    /// </summary>
+    public bool EndsInsideDefinition => _decoder?.EndedInsideDefinition ?? false;
+
     public bool IsValid { get; private set; }
 
     /// <summary>Detected system type based on file header patterns</summary>
@@ -45,10 +53,10 @@ public partial class NaplpsFormat
     /// - It's implimentation dependent and can vary between different NAPLPS systems.
     /// - We'll eventually want to support different rendering styles for different systems.
     /// </summary>
-    public NaplpsState State { get; }
+    public NaplpsState State { get; private set; }
 
     /// <summary>The codec that produced <see cref="Commands"/>; null for a bare format.</summary>
-    private readonly NaplpsDecoder? _decoder;
+    private NaplpsDecoder? _decoder;
 
     private NaplpsFormat(BinaryReader reader, NaplpsSystemType? forcedSystemType = null) : this(reader, new(), forcedSystemType) { }
 
@@ -213,7 +221,10 @@ public partial class NaplpsFormat
 
     public static NaplpsFormat New(NaplpsSystemType systemType = NaplpsSystemType.NAPLPS, int colorCapacity = 16)
     {
-        var state = new NaplpsState(colorCapacity);
+        // The state knows which system it decodes for (FIELD, text wrap and the palette depend
+        // on it). Without this a new Prodigy file is decoded as generic NAPLPS while it is
+        // in memory and as Prodigy once it is saved and opened again.
+        var state = new NaplpsState(colorCapacity) { SystemType = systemType };
 
         if (systemType == NaplpsSystemType.Prodigy)
         {
@@ -266,6 +277,19 @@ public partial class NaplpsFormat
         if (Activator.CreateInstance(commandType, finalCommandParams) is NaplpsCommand command)
         {
             Commands.Add(new NaplpsSequence(currentState, command));
+
+            // The decoder executes the locking shifts SO and SI itself, outside the command's
+            // constructor. Do the same here, or the commands appended next are looked up in
+            // the in-use table as it was before the shift, and the format holds other
+            // commands in memory than its own bytes decode to.
+            if (command is ControlCommand { Command: NaplpsControlCommands.ShiftOut })
+            {
+                State.DoShiftOut();
+            }
+            else if (command is ControlCommand { Command: NaplpsControlCommands.ShiftIn })
+            {
+                State.DoShiftIn();
+            }
         }
     }
 
@@ -296,6 +320,24 @@ public partial class NaplpsFormat
     }
 
     /// <summary>
+    /// Inserts a command as its coded bytes alone. It is not looked up in the in-use table
+    /// and not executed.
+    ///
+    /// Which command an opcode is depends on the shifts and designations in force at that
+    /// point of the stream. The live <see cref="State"/> has those of the END of the stream.
+    /// <see cref="InsertCommand"/> looks the opcode up there: in a stream that ends with the
+    /// PDI set in GL it builds a PDI command where a character is inserted, or finds an entry
+    /// that is no command at all and throws.
+    ///
+    /// The sequence added here is a placeholder. Call <see cref="Reparse"/> before the format
+    /// is drawn or read: an edit in the middle of a stream needs that in any case.
+    /// </summary>
+    public void InsertCoded(int index, byte opcode, NaplpsOperands? operands = null)
+    {
+        Commands.Insert(index, new NaplpsSequence(State, new NaplpsCommand(State, opcode, operands ?? [])));
+    }
+
+    /// <summary>
     /// Removes the command at the specified index.
     /// </summary>
     public void RemoveCommand(int index)
@@ -307,8 +349,59 @@ public partial class NaplpsFormat
     }
 
     /// <summary>
+    /// Decodes this format's own serialized bytes again and takes over the result: every
+    /// per-command state snapshot, every command instance and the live <see cref="State"/>.
+    ///
+    /// A command's geometry and snapshot are fixed when it is decoded, from the state the
+    /// stream had built up to that point. <see cref="AddCommand"/> keeps that true for appends.
+    /// <see cref="InsertCommand"/> and <see cref="RemoveCommand"/> do not: the commands after
+    /// the edit keep the state they were decoded with, and removing from the end leaves the
+    /// live state where the removed commands put it. After such an edit the format shows one
+    /// picture and saves another until it is decoded again. Call this after any edit that is
+    /// not an append.
+    ///
+    /// The <see cref="NaplpsSequence"/> objects themselves are kept when the command count is
+    /// unchanged (the normal case), so anything keyed on them stays valid; the sequences get
+    /// the new command and snapshot. The system type is kept as it is, not detected again.
+    /// </summary>
+    public void Reparse()
+    {
+        if (IsStreaming)
+        {
+            throw new InvalidOperationException("A streaming format has no complete byte stream to decode again.");
+        }
+
+        using var stream = new MemoryStream(ToBytes());
+        using var reader = new BinaryReader(stream);
+
+        var fresh = new NaplpsFormat(reader, new NaplpsState(State.ColorCapacity), SystemType);
+
+        if (fresh.Commands.Count == Commands.Count)
+        {
+            for (int i = 0; i < Commands.Count; i++)
+            {
+                var target = Commands[i];
+                var source = fresh.Commands[i];
+
+                target.State = source.State;
+                target.Command = source.Command;
+                target.IsSynthetic = source.IsSynthetic;
+                target.RawCodedBytes = source.RawCodedBytes;
+            }
+        }
+        else
+        {
+            Commands.Clear();
+            Commands.AddRange(fresh.Commands);
+        }
+
+        State = fresh.State;
+        _decoder = fresh._decoder;
+        IsValid = fresh.IsValid;
+    }
+
+    /// <summary>
     /// Creates a NaplpsFormat from raw bytes by parsing them through the standard pipeline.
-    /// Useful for re-parsing after edits (undo/redo) to rebuild the state chain.
     /// </summary>
     public static NaplpsFormat FromBytes(byte[] data, NaplpsSystemType? forcedSystemType = null)
     {

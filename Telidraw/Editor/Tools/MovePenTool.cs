@@ -20,6 +20,6 @@ public class MovePenTool : EditorToolBase
 
     public override List<(byte opcode, NaplpsOperands operands)> OnPointerReleased(float normX, float normY)
     {
-        return [NaplpsCommandBuilder.BuildPointSetAbsolute(normX, normY)];
+        return [NaplpsCommandBuilder.BuildPointSetAbsolute(Snap(normX), Snap(normY), MultiByteValue)];
     }
 }

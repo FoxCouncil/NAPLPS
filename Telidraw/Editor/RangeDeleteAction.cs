@@ -49,7 +49,7 @@ public class RangeDeleteAction : IEditorAction
         for (int i = 0; i < _snapshot.Count; i++)
         {
             var (opcode, operands) = _snapshot[i];
-            format.InsertCommand(_startIndex + i, opcode, operands);
+            format.InsertCoded(_startIndex + i, opcode, operands);
         }
     }
 }

@@ -36,18 +36,17 @@ public class DrawableLineSet : Drawable, IDrawable
 
         var (dxMin, dxMax, dyMin, dyMax) = GetPelOffsets(size);
 
+        // The line texture applies however the solid stroke is drawn (X3.110 5.3.2.4.2).
+        var pelPattern = DrawableLine.PelDashPattern(state.Texture.LineTexture);
+
+        if (pelPattern != null)
+        {
+            PlotTexturedStrokes(image, points, asSet: true, pelPattern, isColor, TextureGapColor(state), size);
+            return;
+        }
+
         if (Options.AuthenticGeometry)
         {
-            var pelPattern = DrawableLine.PelDashPattern(state.Texture.LineTexture);
-            if (pelPattern != null)
-            {
-                var (ox0, ox1, oy0, oy1, pelX, pelY) = GetDashPel(size);
-                var pelMajor = DashUnitForStroke(points, pelX, pelY);
-                DrawableLine.PlotDashedPolyline(image, points, asSet: true, ox0, ox1, oy0, oy1, pelMajor, pelPattern, isColor,
-                    TextureGapColor(state));
-                return;
-            }
-
             // SET variants draw discrete line segments in pairs: (start, end), (start, end), ...
             for (var i = 0; i < points.Count - 1; i += 2)
             {

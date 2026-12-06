@@ -38,13 +38,13 @@ public class ReplaceCommandAction : IEditorAction
     {
         if (_index < 0 || _index >= format.Commands.Count) { return; }
         format.RemoveCommand(_index);
-        format.InsertCommand(_index, _newOpcode, _newOperands);
+        format.InsertCoded(_index, _newOpcode, _newOperands);
     }
 
     public void Undo(NaplpsFormat format)
     {
         if (_index < 0 || _index >= format.Commands.Count) { return; }
         format.RemoveCommand(_index);
-        format.InsertCommand(_index, _prevOpcode, _prevOperands);
+        format.InsertCoded(_index, _prevOpcode, _prevOperands);
     }
 }

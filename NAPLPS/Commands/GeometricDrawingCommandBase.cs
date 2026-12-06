@@ -52,12 +52,19 @@ public abstract class GeometricDrawingCommandBase : NaplpsCommand
     internal void SetPen(Vector3 point)
     {
         State.Pen = point;
+        State.DrawingPoint = State.Pen;
         Points.Add(point);
     }
 
     internal void MovePen(Vector3 point)
     {
         State.Pen += point;
+
+        // A geometric primitive moves the drawing point (X3.110 5.3.2.3.7), and INCREMENTAL
+        // POINT starts at the drawing point (5.3.3.6.3): a POINT SET in front of a raster
+        // places the raster. State.Pen is the point geometry draws from, so it is the
+        // drawing point; State.DrawingPoint is what the raster reads.
+        State.DrawingPoint = State.Pen;
         Points.Add(Points.LastOrDefault() + point);
     }
 

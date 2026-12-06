@@ -32,6 +32,6 @@ public class RemoveCommandsAction : IEditorAction
 
     public void Undo(NaplpsFormat format)
     {
-        format.InsertCommand(_index, _opcode, _operands);
+        format.InsertCoded(_index, _opcode, _operands);
     }
 }

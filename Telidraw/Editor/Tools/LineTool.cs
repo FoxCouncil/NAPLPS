@@ -10,6 +10,8 @@ public class LineTool : EditorToolBase
 {
     public override string Name => "Line";
 
+    public override bool EmitsLineGeometry => true;
+
     public override void OnPointerPressed(float normX, float normY, bool isRightButton)
     {
         StartX = normX;
@@ -49,10 +51,19 @@ public class LineTool : EditorToolBase
     {
         IsDragging = false;
 
+        float startX = Snap(StartX), startY = Snap(StartY);
+        float endX = Snap(normX), endY = Snap(normY);
+
+        // A tap, or a drag shorter than one coordinate step: the line would have no length.
+        if (startX == endX && startY == endY)
+        {
+            return [];
+        }
+
         return
         [
-            NaplpsCommandBuilder.BuildPointSetAbsolute(StartX, StartY),
-            NaplpsCommandBuilder.BuildLineAbsolute(normX, normY)
+            NaplpsCommandBuilder.BuildPointSetAbsolute(startX, startY, MultiByteValue),
+            NaplpsCommandBuilder.BuildLineAbsolute(endX, endY, MultiByteValue)
         ];
     }
 }

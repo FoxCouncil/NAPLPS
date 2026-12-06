@@ -529,9 +529,9 @@ public static class NaplpsCommandBuilder
     /// 2-bit codes (0-3): 00=meta, 01/10/11=step/draw variants per §5.3.2.4.4 "rolling pen"
     /// encoding. Each operand byte packs 3 codes MSB-first in bits 5-0.
     /// </summary>
-    public static (byte opcode, NaplpsOperands operands) BuildIncrementalLine(float stepDx, float stepDy, byte[] motionCodes)
+    public static (byte opcode, NaplpsOperands operands) BuildIncrementalLine(float stepDx, float stepDy, byte[] motionCodes, int multiByteValue = 3)
     {
-        var operands = NaplpsEncoder.EncodeVertex2D(stepDx, stepDy);
+        var operands = NaplpsEncoder.EncodeVertex2D(stepDx, stepDy, multiByteValue);
         PackMotionCodes(operands, motionCodes);
         return (OpIncrementalLine, operands);
     }
@@ -540,9 +540,9 @@ public static class NaplpsCommandBuilder
     /// Filled-polygon variant of IncrementalLine — same motion-code stream, draw-flag
     /// forced on so every step fills the area traced. See <see cref="BuildIncrementalLine"/>.
     /// </summary>
-    public static (byte opcode, NaplpsOperands operands) BuildIncrementalPolygonFilled(float stepDx, float stepDy, byte[] motionCodes)
+    public static (byte opcode, NaplpsOperands operands) BuildIncrementalPolygonFilled(float stepDx, float stepDy, byte[] motionCodes, int multiByteValue = 3)
     {
-        var operands = NaplpsEncoder.EncodeVertex2D(stepDx, stepDy);
+        var operands = NaplpsEncoder.EncodeVertex2D(stepDx, stepDy, multiByteValue);
         PackMotionCodes(operands, motionCodes);
         return (OpIncrementalPolygonFilled, operands);
     }

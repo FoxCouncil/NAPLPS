@@ -86,9 +86,23 @@ public class TextTool : EditorToolBase, INotifyPropertyChanged
         || MathF.Abs(CharWidth - 1.0f / 40.0f) > 1e-5f
         || MathF.Abs(CharHeight - 5.0f / 128.0f) > 1e-5f;
 
+    /// <summary>Normalized radius around the insertion point inside which a tap keeps the
+    /// current buffer (to resume typing) instead of starting a new insertion point.</summary>
+    private const float ResumeRadius = 0.03f;
+
+    /// <summary>True when (x, y) is close enough to the live insertion point that a tap there
+    /// means "keep typing here", e.g. after changing an attribute closed the keyboard.</summary>
+    public bool IsNearInsertionPoint(float x, float y) =>
+        HasInsertionPoint && MathF.Abs(x - InsertX) <= ResumeRadius && MathF.Abs(y - InsertY) <= ResumeRadius;
+
     public override void OnPointerPressed(float normX, float normY, bool isRightButton)
     {
         if (isRightButton)
+        {
+            return;
+        }
+
+        if (IsNearInsertionPoint(normX, normY))
         {
             return;
         }
@@ -124,6 +138,15 @@ public class TextTool : EditorToolBase, INotifyPropertyChanged
         }
     }
 
+    /// <summary>Remove the last buffered character, if any.</summary>
+    public void Backspace()
+    {
+        if (HasInsertionPoint && _buffer.Count > 0)
+        {
+            _buffer.RemoveAt(_buffer.Count - 1);
+        }
+    }
+
     /// <summary>Whether there are buffered characters ready to commit.</summary>
     public bool HasPendingCommit => HasInsertionPoint && _buffer.Count > 0;
 
@@ -147,11 +170,12 @@ public class TextTool : EditorToolBase, INotifyPropertyChanged
             commands.Add(NaplpsCommandBuilder.BuildText(
                 CharWidth, CharHeight,
                 Spacing, Path, Rotation,
-                Interrow));
+                Interrow,
+                multiByteValue: MultiByteValue));
         }
 
         // Move pen to insertion point
-        commands.Add(NaplpsCommandBuilder.BuildPointSetAbsolute(InsertX, InsertY));
+        commands.Add(NaplpsCommandBuilder.BuildPointSetAbsolute(Snap(InsertX), Snap(InsertY), MultiByteValue));
 
         // Each ASCII character is its own opcode (the character code itself)
         foreach (var c in _buffer)
@@ -164,6 +188,14 @@ public class TextTool : EditorToolBase, INotifyPropertyChanged
         return commands;
     }
 
+    /// <summary>Abandon the insertion point and anything typed at it (Esc, tool switch).</summary>
+    public override void Reset()
+    {
+        _buffer.Clear();
+        HasInsertionPoint = false;
+        base.Reset();
+    }
+
     public override ToolPreview? GetPreview()
     {
         if (!HasInsertionPoint)
@@ -171,14 +203,31 @@ public class TextTool : EditorToolBase, INotifyPropertyChanged
             return null;
         }
 
-        // Show a cursor-like preview at insertion point
+        // The buffered characters plus a trailing caret, so typing is visible before Enter
+        // commits it to the stream. Carries every attribute that changes the glyph layout so
+        // the preview follows the Text Attributes panel live.
         return new ToolPreview
         {
-            Shape = PreviewShape.Line,
+            Shape = PreviewShape.Text,
             X1 = InsertX,
             Y1 = InsertY,
-            X2 = InsertX,
-            Y2 = InsertY + 0.03f // Small vertical line cursor
+            Text = new string(_buffer.ToArray()) + "|",
+            TextHeight = CharHeight,
+            TextWidth = CharWidth,
+            TextQuarterTurns = (int)Rotation,
+            TextStep = Path switch
+            {
+                TextCommand.TextPath.Left => (-1, 0),
+                TextCommand.TextPath.Up => (0, 1),
+                TextCommand.TextPath.Down => (0, -1),
+                _ => (1, 0)
+            },
+            TextSpacing = Spacing switch
+            {
+                TextCommand.TextSpacing.FiveQuarters => 1.25f,
+                TextCommand.TextSpacing.ThreeHalves => 1.5f,
+                _ => 1f
+            }
         };
     }
 }

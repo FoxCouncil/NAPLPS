@@ -30,7 +30,7 @@ public class InsertAtAction : IEditorAction
         for (int i = 0; i < _commands.Count; i++)
         {
             var (opcode, operands) = _commands[i];
-            format.InsertCommand(_insertIndex + i, opcode, operands);
+            format.InsertCoded(_insertIndex + i, opcode, operands);
         }
     }
 

@@ -4,8 +4,12 @@
 		     same code as a library for the Telidraw.Browser WASM head; a mobile head would add
 		     its TFM the same way. Desktop-only bits are conditioned on the base TFM below. -->
 		<TargetFrameworks>net10.0;net10.0-browser</TargetFrameworks>
+		<!-- net10.0-ios builds the same code as a library for the Telidraw.iOS head. It needs the
+		     ios workload and Xcode, so it is opt-in: pass -p:EnableIos=true (the iOS head build
+		     does). Plain solution builds and CI stay on the two TFMs above. -->
+		<TargetFrameworks Condition="'$(EnableIos)' == 'true'">$(TargetFrameworks);net10.0-ios</TargetFrameworks>
 		<OutputType>WinExe</OutputType>
-		<OutputType Condition="'$(TargetFramework)' == 'net10.0-browser'">Library</OutputType>
+		<OutputType Condition="'$(TargetFramework)' == 'net10.0-browser' Or '$(TargetFramework)' == 'net10.0-ios'">Library</OutputType>
 		<AssemblyName>Telidraw</AssemblyName>
 		<Nullable>enable</Nullable>
 		<BuiltInComInteropSupport Condition="'$(TargetFramework)' == 'net10.0'">true</BuiltInComInteropSupport>

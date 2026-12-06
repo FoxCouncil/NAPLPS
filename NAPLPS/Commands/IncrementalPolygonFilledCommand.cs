@@ -3,11 +3,14 @@
 namespace NAPLPS.Commands;
 
 /// <summary>
-/// INCREMENTAL POLY FILLED (0x3B) - Almost identical to INCREMENTAL LINE except:
-/// 1. The scribble is filled with the current colors and fill pattern
-/// 2. The draw flag is always on
-/// 3. If an opcode to turn off the draw flag is encountered, the drawing point
-///    is returned to its last known location
+/// INCREMENTAL POLYGON (Filled) (0x3B), X3.110 5.3.3.6.5. "The interpretation of the operand
+/// data following the opcode is exactly the same as for the INCREMENTAL LINE opcode, with
+/// the following exceptions":
+/// 1. The draw flag is always on.
+/// 2. A modify instruction to change the draw flag is treated as a null, and the value
+///    after it is interpreted as the modify instruction.
+/// 3. The final drawing point is implicitly taken as the initial drawing point.
+/// 4. The figure is filled in the current color and texture pattern.
 /// </summary>
 [AddCommand(240, "Incremental Polygon Filled", "Efficient filled polygon via 2-bit motion codes.", Category = CommandCategory.Incremental, DslKeyword = "incrPolyFilled")]
 public class IncrementalPolygonFilledCommand : GeometricDrawingCommandBase
@@ -15,15 +18,15 @@ public class IncrementalPolygonFilledCommand : GeometricDrawingCommandBase
     public static new readonly NaplpsOperandType OperandType = NaplpsOperandType.MultiValueAndString;
 
     /// <summary>
-    /// The starting offset (dx, dy) from current pen position.
+    /// The step size (dx, dy), as in <see cref="IncrementalLineCommand.StartOffset"/>. The
+    /// name is historical; it is not an offset applied to the start of the outline.
     /// </summary>
     public Vector3 StartOffset { get; }
 
     /// <summary>
-    /// List of motion segments parsed from the string data.
-    /// All segments have Draw = true for filled polygon.
+    /// The outline, one segment per move value. Every segment is drawn.
     /// </summary>
-    public List<MotionSegment> Segments { get; } = new();
+    public List<IncrementalLineCommand.MotionSegment> Segments { get; } = new();
 
     /// <summary>
     /// Whether the command is valid.
@@ -40,113 +43,19 @@ public class IncrementalPolygonFilledCommand : GeometricDrawingCommandBase
 
         IsValid = true;
 
-        // First operand is a multi-value operand for dx, dy offset
-        var vertices = ProcessVertices(operands);
-        if (vertices.Count > 0)
+        StartOffset = IncrementalLineCommand.ReadStep(this, operands);
+        Segments.AddRange(IncrementalLineCommand.ParseMotion(operands, State.MultiByteValue, StartOffset.X, StartOffset.Y, polygon: true));
+
+        // The outline, for hit-testing and bounds. The figure closes on its initial point,
+        // and that is where the drawing point is left.
+        var start = State.Pen;
+        SetPen(start);
+
+        foreach (var segment in Segments)
         {
-            StartOffset = vertices[0];
+            MovePen(new Vector3(segment.Dx, segment.Dy, 0));
         }
 
-        // Parse the string portion for motion codes
-        ParseMotionCodes(operands, vertices.Count > 0 ? GetOperandByteCount(vertices[0]) : 0);
-    }
-
-    private int GetOperandByteCount(Vector3 vertex)
-    {
-        // A multi-value coordinate packs X and Y interleaved into the same
-        // bytes: one (dx, dy) pair occupies MultiByteValue bytes total.
-        return State.MultiByteValue;
-    }
-
-    private void ParseMotionCodes(NaplpsOperands operands, int startOffset)
-    {
-        var bitBuffer = new List<bool>();
-
-        int skipBytes = Math.Min(startOffset, operands.Count);
-        for (int i = skipBytes; i < operands.Count; i++)
-        {
-            byte b = operands[i];
-            for (int bit = 5; bit >= 0; bit--)
-            {
-                bitBuffer.Add((b & (1 << bit)) != 0);
-            }
-        }
-
-        int bitIndex = 0;
-        Vector3 lastKnownPosition = Vector3.Zero;
-        bool returnToLastKnown = false;
-
-        while (bitIndex + 2 <= bitBuffer.Count)
-        {
-            int code = (bitBuffer[bitIndex] ? 2 : 0) + (bitBuffer[bitIndex + 1] ? 1 : 0);
-            bitIndex += 2;
-
-            if (code == 0)
-            {
-                if (bitIndex + 2 <= bitBuffer.Count)
-                {
-                    // In filled polygon, "toggle draw flag off" means return to last known position
-                    returnToLastKnown = true;
-                }
-                else
-                {
-                    break;
-                }
-            }
-            else
-            {
-                var segment = new MotionSegment
-                {
-                    Draw = true, // Always draw for filled polygon
-                    HasDx = code == 2 || code == 3,
-                    HasDy = code == 1 || code == 3,
-                    ReturnToLastKnown = returnToLastKnown
-                };
-
-                returnToLastKnown = false;
-
-                if (segment.HasDx && bitIndex + 6 <= bitBuffer.Count)
-                {
-                    segment.Dx = ReadSignedBits(bitBuffer, ref bitIndex, 6);
-                }
-
-                if (segment.HasDy && bitIndex + 6 <= bitBuffer.Count)
-                {
-                    segment.Dy = ReadSignedBits(bitBuffer, ref bitIndex, 6);
-                }
-
-                Segments.Add(segment);
-            }
-        }
-    }
-
-    private static int ReadSignedBits(List<bool> buffer, ref int index, int bits)
-    {
-        if (index + bits > buffer.Count) return 0;
-
-        int value = 0;
-        bool negative = buffer[index];
-
-        for (int i = 0; i < bits && index < buffer.Count; i++)
-        {
-            value = (value << 1) | (buffer[index++] ? 1 : 0);
-        }
-
-        if (negative)
-        {
-            value = -(value & ((1 << (bits - 1)) - 1));
-        }
-
-        return value;
-    }
-
-    public struct MotionSegment
-    {
-        public bool Draw { get; set; }
-        public bool HasDx { get; set; }
-        public bool HasDy { get; set; }
-        public int Dx { get; set; }
-        public int Dy { get; set; }
-        public bool ReturnToLastKnown { get; set; } // For filled polygon special behavior
+        SetPen(start);
     }
 }

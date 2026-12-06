@@ -14,11 +14,12 @@ sealed class Program
 {
     public static string Version { get; } = GetLibraryVersion();
 
-#if !BROWSER
+#if !BROWSER && !IOS
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
     // yet and stuff might break. The browser head has its own Main (Telidraw.Browser); this
-    // one, the CLI handlers and the desktop AppBuilder are compiled out of the browser TFM.
+    // one, the CLI handlers and the desktop AppBuilder are compiled out of the browser TFM. The iOS
+    // head (Telidraw.iOS) has its own entry point too, so the same block is compiled out of net10.0-ios.
     [STAThread]
     public static int Main(string[] args)
     {
@@ -1080,7 +1081,7 @@ sealed class Program
         return parts.Length == 2 && int.TryParse(parts[0], out width) && int.TryParse(parts[1], out height);
     }
 
-#if !BROWSER
+#if !BROWSER && !IOS
     private static int ExportPng(DrawContext drawContext, string? outputFile, bool useStdout, string? atFrames = null)
     {
         if (atFrames == null)

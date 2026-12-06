@@ -16,9 +16,25 @@ public class AddCommandsAction : IEditorAction
         _commands = commands;
     }
 
+    /// <summary>
+    /// True when the last <see cref="Execute"/> had to close a definition first. The stream
+    /// ended inside a macro, DRCS or texture definition with no END (a trailer byte, a
+    /// truncated file), and anything appended would have become part of it. END is written
+    /// in front of the commands. The bytes before it are then a finished definition, so the
+    /// stream has to be decoded again: <see cref="UndoManager"/> does that.
+    /// </summary>
+    public bool ClosedDefinition { get; private set; }
+
     public void Execute(NaplpsFormat format)
     {
         _insertIndex = format.Commands.Count;
+        ClosedDefinition = format.EndsInsideDefinition;
+
+        if (ClosedDefinition)
+        {
+            var end = StreamCoding.EndOfDefinition(format);
+            format.AddCommand(end.opcode, end.operands);
+        }
 
         foreach (var (opcode, operands) in _commands)
         {
@@ -28,15 +44,12 @@ public class AddCommandsAction : IEditorAction
 
     public void Undo(NaplpsFormat format)
     {
-        // Remove the commands we added (from end to start to maintain indices)
-        for (int i = _commands.Count - 1; i >= 0; i--)
+        // Everything from where this action started appending is its own: actions are undone
+        // newest first. Counting from there, not by the number of commands given, also takes
+        // the END with it and whatever a decode made of a closed definition.
+        for (int i = format.Commands.Count - 1; i >= _insertIndex; i--)
         {
-            var removeIdx = _insertIndex + i;
-
-            if (removeIdx < format.Commands.Count)
-            {
-                format.RemoveCommand(removeIdx);
-            }
+            format.RemoveCommand(i);
         }
     }
 }
