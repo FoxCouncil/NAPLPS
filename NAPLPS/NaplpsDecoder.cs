@@ -48,6 +48,8 @@ public sealed class NaplpsDecoder
 
     /// <summary>Last spacing character parsed, so a following REPEAT can advance the pen.</summary>
     private char? _lastCharForRepeat;
+    private AsciiCharCommand? _lastCharCommandForRepeat;
+    private List<Vector3>? _pendingRepeatPens;
 
     private int _drcsRecursionDepth;
 
@@ -460,6 +462,13 @@ public sealed class NaplpsDecoder
                     if (command is AsciiCharCommand ac && !ac.IsNonSpacing && !ac.IsDiscarded)
                     {
                         _lastCharForRepeat = ac.AsciiCharacter;
+                        _lastCharCommandForRepeat = ac;
+                    }
+
+                    if (command is ControlCommand { Command: Repeat } repeat && _pendingRepeatPens != null)
+                    {
+                        repeat.RepeatPens = _pendingRepeatPens;
+                        _pendingRepeatPens = null;
                     }
                 }
 
@@ -1023,7 +1032,31 @@ public sealed class NaplpsDecoder
                 var countByte = source.ReadByte();
                 additionalParameters.Add(countByte);
 
-                if (_lastCharForRepeat is char c && (countByte & 0x7F) >= 0x40)
+                if (State.SystemType == NaplpsSystemType.Prodigy && _lastCharCommandForRepeat is { } last && (countByte & 0x7F) >= 0x40)
+                {
+                    // On Prodigy each repeated character is placed like one that was sent:
+                    // it wraps at the field's or the screen's edge (Anthony Wetzel/FINCNTR1.BAK:
+                    // a repeated row that reaches the field's right edge goes on at its left).
+                    int repeatCount = countByte & 0x3F;
+                    int widthClass = NAPLPS.Drawing.MvdiText.WidthClass(last.IsSupplementary ? last.SupplementaryCode : last.AsciiCharacter, last.IsSupplementary);
+                    var pens = new List<Vector3>(repeatCount);
+
+                    for (int i = 0; i < repeatCount; i++)
+                    {
+                        if (!State.LastCharPen.HasValue || State.LastCharPen.Value != State.Pen)
+                        {
+                            State.TextRunOrigin = State.Pen;
+                        }
+
+                        State.AutoWrapJustOccurred = false;
+                        pens.Add(AsciiCharCommand.PlaceProdigyCharacter(State, widthClass));
+                        State.SyncAfterTextMove();
+                        State.LastCharPen = State.Pen;
+                    }
+
+                    _pendingRepeatPens = pens;
+                }
+                else if (_lastCharForRepeat is char c && (countByte & 0x7F) >= 0x40)
                 {
                     int repeatCount = countByte & 0x3F;
                     for (int i = 0; i < repeatCount; i++)
@@ -1125,14 +1158,11 @@ public sealed class NaplpsDecoder
             State.ScrollEventOccurred = false;
         }
 
-        // Prodigy's MVDI treats APD as a newline (down + carriage return to the field left), unlike the
-        // strict ANSI X3.110 APD which is down-only. Verified against the reference render (e.g. jcpenny-vcr's
-        // "4-Head VCR;<APD>cable-capable" renders cable-capable at the field's left margin, not trailing
-        // the previous line and mid-word field-wrapping).
-        if (State.SystemType == NaplpsSystemType.Prodigy)
-        {
-            pen.X = LineStartX();
-        }
+        // APD moves the cursor down and leaves it in its column (X3.110 6.1.2.3), on Prodigy
+        // as everywhere. Measured on the MVDI viewer over the Prodigy examples: a paragraph
+        // whose lines are separated by APD alone (FAMILY1.BAK) goes on from where the line
+        // before ended and wraps at the field's right edge. Pages that want a new line send
+        // APR and APD (jcpenny-vcr: "4-video heads;" APR APD "cable-capable").
 
         State.Pen = pen;
     }
@@ -1391,11 +1421,47 @@ public sealed class NaplpsDecoder
 
     private async ValueTask ControlCommandNonSelectiveResetAsync(ByteSource source, NaplpsOperands additionalParameters)
     {
+        // On Prodigy the two bytes after NSR belong to it, as X3.110 6.1.6.5 (6) has it and as
+        // the MVDI decoder does it: "If the two bytes are from columns 2 and 3 (or columns 10
+        // and 11), they are ignored. If either of the two bytes are C0 or C1 control characters
+        // (columns 0, 1 or 8, 9), they terminate the NSR sequence and they are executed." Real
+        // Prodigy pages send NSR with two bytes to throw away (1F A4 A0); read as commands they
+        // would be a POINT SET and a RESET.
+        bool takesTwoBytes = State.SystemType == NaplpsSystemType.Prodigy;
+        var following = new List<byte>(2);
+
+        if (takesTwoBytes)
+        {
+            while (following.Count < 2)
+            {
+                if (source.Available < 1)
+                {
+                    if (source.AtEnd)
+                    {
+                        break;
+                    }
+
+                    await source.WaitForData(1);
+                    continue;
+                }
+
+                int next = source.PeekByte();
+
+                if (next < 0x20 || (next >= 0x80 && next < 0xA0))
+                {
+                    break;
+                }
+
+                following.Add(source.ReadByte());
+                additionalParameters.Add(following[^1]);
+            }
+        }
+
         // NSR's cursor operand is OPTIONAL, so whether it is present can only be known once
         // enough bytes have arrived: wait until two bytes are readable, the single readable
         // byte is provably not a cursor operand, or the stream ends. (A resume is a wake-up,
         // not a guarantee - re-check after every await.)
-        while (source.Available < 2 && !source.AtEnd)
+        while (!takesTwoBytes && source.Available < 2 && !source.AtEnd)
         {
             if (source.Available == 1 && source.PeekByte() is not (>= 0x40 and <= 0x7F))
             {
@@ -1440,6 +1506,30 @@ public sealed class NaplpsDecoder
         State.ColorMode = 0;
         State.Foreground = new NaplpsColor(255, 255, 255);
         State.ColorMapForeground = 0x07; // Nominal white
+
+        if (takesTwoBytes)
+        {
+            // NSR without a row and a column leaves the cursor where it is: X3.110 6.1.6.5
+            // lists what NSR resets and the cursor is not in the list. On the MVDI decoder a
+            // character after 1F A4 A0 goes on from the character before it.
+            // Both bytes from columns 4 to 7 (or 12 to 15) give the row and the column. The
+            // decoder counts rows down from the top of its screen in steps of the default
+            // character height, and columns in steps of the default character width, both
+            // in its own whole units.
+            if (following.Count == 2 && (following[0] & 0x7F) >= 0x40 && (following[1] & 0x7F) >= 0x40)
+            {
+                int row = following[0] & 0x3F;
+                int column = following[1] & 0x3F;
+                int stepX = NAPLPS.Drawing.MvdiText.ToInternal(State.CharSize.X);
+                int stepY = NAPLPS.Drawing.MvdiText.ToInternal(State.CharSize.Y);
+
+                int top = (int)Math.Round(NaplpsUtils.ProdigyDisplayRatio * NAPLPS.Drawing.MvdiText.Unit);
+
+                State.Pen = new Vector3(NAPLPS.Drawing.MvdiText.ToNormalized(column * stepX), NAPLPS.Drawing.MvdiText.ToNormalized(top - (row + 1) * stepY), 0f);
+            }
+
+            return;
+        }
 
         // Reset drawing position
         State.Pen = new Vector3(0f, 0f, 0f);

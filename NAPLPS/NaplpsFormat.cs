@@ -130,8 +130,24 @@ public partial class NaplpsFormat
 
         while (i < header.Count && (header[i] == 0x18 || header[i] == 0x1F) && skipped < 8)
         {
+            bool nsr = header[i] == 0x1F;
             i++;
             skipped++;
+
+            // NSR with its row and column (1F 40 40, what New writes) is one sentinel.
+            if (nsr)
+            {
+                if (i + 1 >= header.Count && !atStreamEnd && (i >= header.Count || IsNsrPosition(header[i])))
+                {
+                    // The row and column could still follow.
+                    return null;
+                }
+
+                if (i + 1 < header.Count && IsNsrPosition(header[i]) && IsNsrPosition(header[i + 1]))
+                {
+                    i += 2;
+                }
+            }
         }
 
         if (i >= header.Count)
@@ -153,6 +169,8 @@ public partial class NaplpsFormat
 
         return header[i + 1] == 0xC8 ? NaplpsSystemType.Prodigy : NaplpsSystemType.NAPLPS;
     }
+
+    private static bool IsNsrPosition(byte value) => value is >= 0x40 and <= 0x7F;
 
     /// <summary>
     /// Detects the NAPLPS system type based on file header patterns.
@@ -193,8 +211,24 @@ public partial class NaplpsFormat
         var skipped = 0;
         while ((probe == 0x18 || probe == 0x1F) && skipped < 8 && reader.BaseStream.Position < reader.BaseStream.Length)
         {
+            bool nsr = probe == 0x1F;
             probe = reader.ReadByte();
             skipped++;
+
+            // NSR with its row and column (1F 40 40, what New writes) is one sentinel.
+            if (nsr && IsNsrPosition(probe) && reader.BaseStream.Length - reader.BaseStream.Position >= 2)
+            {
+                var afterNsr = reader.BaseStream.Position;
+
+                if (IsNsrPosition(reader.ReadByte()))
+                {
+                    probe = reader.ReadByte();
+                }
+                else
+                {
+                    reader.BaseStream.Position = afterNsr;
+                }
+            }
         }
 
         if (probe == 0xA1 && reader.BaseStream.Position < reader.BaseStream.Length && reader.ReadByte() == 0xC8)
@@ -243,7 +277,16 @@ public partial class NaplpsFormat
         }
 
         newFile.AddControlCommand(Cancel);
-        newFile.AddControlCommand(NonSelectiveReset);
+
+        // NSR takes the two bytes that follow it (X3.110 6.1.6.5): a command right behind a
+        // bare NSR loses its opcode on a real decoder. Row 0, column 0 is the form that
+        // files from other tools use; it puts the text cursor at the top left.
+        newFile.AddControlCommand(NonSelectiveReset, new NaplpsOperands([0x40, 0x40]));
+
+        // The cursor where a decode of these bytes puts it.
+        state.Pen = systemType == NaplpsSystemType.Prodigy
+            ? new Vector3(0f, (NaplpsUtils.ProdigyDisplayRatio * 16384f - 640f) / 16384f, 0f)
+            : new Vector3(0f, 0.75f, 0f);
 
         return newFile;
     }

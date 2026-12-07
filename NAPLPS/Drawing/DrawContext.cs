@@ -484,6 +484,21 @@ public class DrawContext : IDisposable
             return;
         }
 
+        // A run the parser laid out (Prodigy): each character at its own corner.
+        if (repeatDrawable.Pens is { } pens)
+        {
+            foreach (var pen in pens)
+            {
+                IDrawable placed = state.DrcsCharacters.TryGetValue(_lastDisplayedChar.OpCode, out var glyph)
+                    ? new DrawableDrcsChar(_lastDisplayedChar, glyph, pen)
+                    : new DrawableAsciiChar(_lastDisplayedChar, pen);
+
+                placed.Draw(Image, state, Size);
+            }
+
+            return;
+        }
+
         var repeatCount = repeatDrawable.GetRepeatCount(state);
         var charToRepeat = _lastDisplayedChar.AsciiCharacter;
 

@@ -10,6 +10,13 @@ public class ControlCommand : NaplpsCommand
 
     public NaplpsControlCommands Command { get; }
 
+    /// <summary>
+    /// For a REPEAT on Prodigy: the corner each repeated character is drawn from. The decoder
+    /// puts out every repeated character like one that was sent, so a repeated run wraps at
+    /// the field's or the screen's edge. Null where the run is laid out when it is drawn.
+    /// </summary>
+    public IReadOnlyList<Vector3>? RepeatPens { get; internal set; }
+
     public ControlCommand(NaplpsControlCommands command, NaplpsState state, byte opcode, NaplpsOperands operands) : base(state, opcode, operands)
     {
         Command = command;

@@ -404,146 +404,179 @@ public class DrawableAsciiChar : Drawable, IDrawable
 
 
     /// <summary>
-    /// Renders a character as MVDI's authentic vector strokes (see <see cref="MvdiFont"/>),
-    /// drawn with the integer pel plotter to match the reference render's hard-edged character generator.
+    /// Draws a character the way the MVDI decoder does (see <see cref="MvdiText"/>): the
+    /// character field's background where the colour mode or reverse video asks for it, the
+    /// underline, and then the glyph's strokes on the grid the decoder works out for the
+    /// character size. All positions are whole pixels; rows are counted up from the bottom.
     /// </summary>
     private void DrawMvdiFont(Image<Rgba32> image, NaplpsState state, Size size, char glyphChar)
     {
-        // MVDI's device pen: round-half-up (not floor) of the normalized pen. Verified from
-        // reference captures — golden stroke offsets are pen-independent only under rounding.
-        double dr = NaplpsUtils.DisplayRatio;
-        var pen = DrawPen;
-        int penXdev = (int)Math.Round((double)pen.X * size.Width, MidpointRounding.AwayFromZero);
-        int penYdev = size.Height - (int)Math.Round((double)pen.Y / dr * size.Height, MidpointRounding.AwayFromZero);
+        int xRes = size.Width;
+        int yRes = size.Height;
+        int yExtent = MvdiText.VerticalExtent;
+        int rotation = (int)state.TextRotation & 3;
 
-        var (charSizeX, charSizeY) = ConvertNormalizedToScreenScale(size, state.CharSize.X, state.CharSize.Y);
-        float cellW = MathF.Max(1f, MathF.Abs(charSizeX));
-        float cellH = MathF.Max(1f, MathF.Abs(charSizeY));
+        // A negative character size mirrors the glyph; the field keeps its size.
+        int charWidth = Math.Max(1, Math.Abs(MvdiText.ToInternal(state.CharSize.X)));
+        int charHeight = Math.Max(1, Math.Abs(MvdiText.ToInternal(state.CharSize.Y)));
+        bool mirrorX = state.CharSize.X < 0;
+        bool mirrorY = state.CharSize.Y < 0;
+
+        var metrics = MvdiText.Measure(charWidth, charHeight, xRes, yRes, yExtent, sideways: rotation is 1 or 3);
+
+        var pen = DrawPen;
+        int cursorX = MvdiText.ToInternal(pen.X);
+        int cursorY = MvdiText.ToInternal(pen.Y);
+
+        // Rotated text starts one pixel in from the cursor on the sides the field grows away from.
+        int x0 = MvdiText.DeviceX(cursorX, xRes) - (rotation is 1 or 2 ? 1 : 0);
+        int y0 = MvdiText.DeviceY(cursorY, yRes, yExtent) - (rotation is 2 or 3 ? 1 : 0);
+
+        // The character field's far corner: the field turns with the character.
+        var (fieldX, fieldY) = rotation switch
+        {
+            1 => (-charHeight, charWidth),
+            2 => (-charWidth, -charHeight),
+            3 => (charHeight, -charWidth),
+            _ => (charWidth, charHeight),
+        };
+
+        int x1 = MvdiText.DeviceX(cursorX + fieldX, xRes) - (rotation is 1 or 2 ? 1 : 0);
+        int y1 = MvdiText.DeviceY(cursorY + fieldY, yRes, yExtent) - (rotation is 2 or 3 ? 1 : 0);
+
+        // The field ends one pixel short of the far corner.
+        int fieldWidth = x1 - x0;
+        int fieldHeight = y1 - y0;
+        fieldWidth += fieldWidth < 0 ? 1 : -1;
+        fieldHeight += fieldHeight < 0 ? 1 : -1;
 
         var (fgColor, bgColor) = GetISColorFromState(state);
+
         if (state.IsReverseVideo)
         {
-            (fgColor, bgColor) = (bgColor, fgColor);
+            // Reverse video paints the field in the drawing colour and the glyph in the
+            // background colour. Colour modes 0 and 1 have no background colour: the decoder
+            // then draws the glyph in the first entry of the colour map.
+            var glyphColor = state.ColorMode == 2 || !state.ColorMap.TryGetValue(0, out var first) ? bgColor : first.ToColor().ToISColor();
+            (fgColor, bgColor) = (glyphColor, fgColor);
         }
 
-        // Color mode 2 fills the character field with the background color first.
-        if (state.ColorMode == 2)
+        var foreground = fgColor.ToPixel<Rgba32>();
+
+        // Colour mode 2 and reverse video paint the character field before the glyph. The field
+        // is the full character size whatever the spacing, so under proportional spacing it
+        // covers the right side of the character before it, as it does on the device.
+        if (state.ColorMode == 2 || state.IsReverseVideo)
         {
-            var bgRect = new RectangleF(penXdev, penYdev - cellH, cellW + 1, cellH);
-            image.Mutate(ctx => ctx.Fill(FillOptions(), bgColor, bgRect));
-        }
-
-        // Grid -> device mapping (calibrated pixel-for-pixel on the dominant corpus sizes):
-        //   device_x = penXdev + round(unitX * gridX)                       unitX = CharSize.X*W/7.5
-        //   device_y = penYdev - round(CharSize.Y*W*(36*gridY + 18)/(5*75))
-        // Left bearing is spacing-conditional: under FIXED spacing the generator keeps the bearing
-        // (ink at penX + unitX*gridX, so glyphs sit at their natural grid position); under
-        // PROPORTIONAL spacing it left-justifies (subtract the bearing). The vertical row map is
-        // linear in gridY, anchored at the baseline (gridY=2 -> yScale*18, matches the reference at
-        // every size) with slope 7.2 px/unit (cap gridY=8 -> yScale*61.2). The earlier 7*gridY+4 was
-        // calibrated only at ky=10 and let tall glyphs fall ~1px short per ~22 ky (up to +4px at
-        // ky=90, e.g. SNOOP1's ky=66 wordmark); measured by the vscale sweep across ky 8..90.
-        var glyph = _command.IsSupplementary
-            ? MvdiFont.ForSupplementary(_command.SupplementaryCode)
-            : MvdiFont.ForChar(glyphChar);
-        double csx = Math.Abs(state.CharSize.X);
-        double csy = Math.Abs(state.CharSize.Y);
-        int kx = (int)Math.Round(csx * 256.0);
-        int ky = (int)Math.Round(csy * 256.0);
-
-        // The glyph metrics (HorizStep, HorizRowTopOffset, VertStrokePel, HorizStrokePel) are
-        // absolute device-pixel tables calibrated at 640x480. NAPLPS coordinates - including CharSize
-        // - are normalized (a fraction of the screen), so a glyph must occupy the same screen FRACTION
-        // at any resolution: scale the metrics by size/reference. At 640x480 the factor is exactly 1
-        // (the calibrated, pixel-perfect result is untouched); higher
-        // resolutions render the same CharSize proportionally larger (same apparent size, more pels).
-        // Smaller/denser text comes from a smaller CharSize, which a higher-res raster renders crisply.
-        double sx = size.Width / 640.0;
-        double sy = size.Height / 480.0;
-
-        // Horizontal grid->device (calibrated pixel-exactly, see MvdiFont.HStep):
-        //   deviceX(gx) = round_half_up(640*penX + u(kx)*gx)
-        // The pen MUST stay fractional inside the round - its sub-pel value sets the DDA phase.
-        // u(kx) is a nonlinear staircase, NOT a clean em (the old CharSize*W/7.5 was wrong at kx>=6
-        // and dropping the fractional pen shifted small glyphs). Under proportional spacing MVDI
-        // left-justifies each glyph by its bearing (gx-lb); fixed spacing keeps the bearing.
-        double penXf = (double)pen.X * size.Width;
-        double u = MvdiFont.HorizStep(kx) * sx;
-
-        bool fixedSpacing = state.TextSpacing != TextSpacing.Proportional;
-        int DevX(int gridX, int lb) => (int)Math.Round(penXf + u * (fixedSpacing ? gridX : gridX - lb), MidpointRounding.AwayFromZero);
-
-        // UNIFIED grid->device Y: every stroke endpoint (horizontal, vertical, diagonal) uses the
-        // SAME per-row device offset (MvdiFont.HorizRowTopOffset, the Off2/Off8 staircase). The
-        // previous code split this - horizontals used the staircase but vertical/diagonal used a
-        // linear DevY a pixel off - which mis-registered every stroke junction on curved glyphs
-        // (a/e/s/o/n...). The generator builds one per-row device table and indexes it for both
-        // endpoints of every stroke, so horizontal and vertical strokes sharing a grid row hit the
-        // identical row.
-        int DevYrow(int gridY) => penYdev - (int)Math.Round(MvdiFont.HorizRowTopOffset(gridY, ky) * sy, MidpointRounding.AwayFromZero);
-
-        // The generator stamps a UNIFORM rectangular pel (pelX wide x pelY tall) at every point
-        // along each stroke, extending down-right from the path point.
-        // pelX = vertical-stroke width (VertStrokePel, kx-keyed); pelY = horizontal-stroke height
-        // (HorizStrokePel, ky-keyed). There is NO direction-dependent thickness - one pel serves
-        // horizontals, verticals and diagonals alike (the old per-direction heuristics were the bug).
-        int pelX = Math.Max(1, (int)Math.Round(MvdiFont.VertStrokePel(kx) * sx, MidpointRounding.AwayFromZero));
-        int pelY = Math.Max(1, (int)Math.Round(MvdiFont.HorizStrokePel(ky) * sy, MidpointRounding.AwayFromZero));
-
-        // Glyph rotation: MVDI rotates the whole character cell about the pen origin by TextRotation.
-        // Rotate each stroke endpoint's offset from the pen (screen Y is down, so Ninety reads as
-        // 90 deg CCW). For quarter turns the non-square pel turns with the strokes, so swap X/Y.
-        var rot = state.TextRotation;
-        if (rot == TextRotation.Ninety || rot == TextRotation.TwoSeventy)
-        {
-            (pelX, pelY) = (pelY, pelX);
-        }
-
-        (int X, int Y) RotPoint(int devX, int devY)
-        {
-            int dx = devX - penXdev, dy = devY - penYdev;
-            (int rx, int ry) = rot switch
-            {
-                TextRotation.Ninety => (dy, -dx),
-                TextRotation.OneEighty => (-dx, -dy),
-                TextRotation.TwoSeventy => (-dy, dx),
-                _ => (dx, dy),
-            };
-            return (penXdev + rx, penYdev + ry);
-        }
-
-        void DrawGlyph(MvdiFont.Glyph gl)
-        {
-            var segs = gl.Segments;
-            for (int i = 0; i + 3 < segs.Length; i += 4)
-            {
-                var a = RotPoint(DevX(segs[i], gl.LeftBearing), DevYrow(segs[i + 1]));
-                var b = RotPoint(DevX(segs[i + 2], gl.LeftBearing), DevYrow(segs[i + 3]));
-                DrawableLine.PlotMvdiStroke(image, a.X, a.Y, b.X, b.Y, pelX, pelY, fgColor);
-            }
-        }
-
-        DrawGlyph(glyph);
-
-        // ANSI X3.110 5.3.2.1: a pending non-spacing accent composes onto this base glyph at the
-        // same pen. The MVDI supplementary mark is pre-positioned in the cell grid (above-letter
-        // marks at y=8..9, below-letter at y=0..2), so it overlays with the identical grid->device
-        // mapping. The accent left-justifies by its own bearing under proportional spacing.
-        if (_command.OverlayAccentCode is int accentCode)
-        {
-            DrawGlyph(MvdiFont.ForSupplementary(accentCode));
+            MvdiText.Fill(image, x0, y0, fieldWidth, fieldHeight, bgColor.ToPixel<Rgba32>());
         }
 
         if (state.IsUnderline)
         {
-            image.Mutate(ctx =>
+            // The underline lies on the field's base, as thick as the logical pel is high,
+            // and never thicker than the glyph grid is high.
+            int pelRows = MvdiText.DeviceY(Math.Abs(MvdiText.ToInternal(state.LogicalPel.Y)), yRes, yExtent);
+            int limit = metrics.Rows[10] == 0 ? 0 : metrics.Rows[10] - 1;
+            int thickness = Math.Min(pelRows == 0 ? 0 : pelRows - 1, limit);
+
+            if (mirrorY)
             {
-                float fullFieldW = MathF.Max(1f, MathF.Abs(charSizeX));
-                var (_, pelY) = ConvertNormalizedToScreenScale(size, state.LogicalPel.X, state.LogicalPel.Y);
-                float underlineThickness = MathF.Max(1f, MathF.Abs(pelY));
-                var underlinePen = Pens.Solid(fgColor, underlineThickness);
-                ctx.DrawLine(FillOptions(), underlinePen, new PointF(penXdev, penYdev), new PointF(penXdev + fullFieldW, penYdev));
-            });
+                thickness = -thickness;
+            }
+
+            int lineX = x0, lineY = y0, lineWidth = fieldWidth, lineHeight = fieldHeight;
+
+            switch (rotation)
+            {
+                case 0:
+                {
+                    lineHeight = thickness;
+                    lineY = mirrorY ? y1 : y0;
+                }
+                break;
+
+                case 1:
+                {
+                    lineWidth = -thickness;
+                    lineX = mirrorY ? x1 : x0;
+                }
+                break;
+
+                case 2:
+                {
+                    lineHeight = -thickness;
+                    lineY = mirrorY ? y1 : y0;
+                }
+                break;
+
+                case 3:
+                {
+                    lineWidth = thickness;
+                    lineX = mirrorY ? x1 : x0;
+                }
+                break;
+            }
+
+            MvdiText.Fill(image, lineX, lineY, lineWidth, lineHeight, foreground);
+        }
+
+        // The pen that draws the strokes turns with the character.
+        var (penWidth, penHeight) = rotation switch
+        {
+            1 => (-metrics.StrokeHeight, metrics.StrokeWidth),
+            2 => (-metrics.StrokeWidth, -metrics.StrokeHeight),
+            3 => (metrics.StrokeHeight, -metrics.StrokeWidth),
+            _ => (metrics.StrokeWidth, metrics.StrokeHeight),
+        };
+
+        bool proportional = state.TextSpacing == TextSpacing.Proportional;
+
+        void DrawGlyph(MvdiFont.Glyph glyph, int widthClass)
+        {
+            var columns = metrics.ColumnsFor(widthClass);
+            var rows = metrics.Rows;
+
+            // Proportional spacing sets the glyph's leftmost column on the cursor.
+            int justify = proportional ? columns[glyph.LeftBearing] : 0;
+            var segments = glyph.Segments;
+
+            (int X, int Y) Place(int gridX, int gridY)
+            {
+                int px = mirrorX ? columns[6] - columns[gridX] : columns[gridX];
+                int py = mirrorY ? rows[9] - rows[gridY] : rows[gridY];
+
+                return rotation switch
+                {
+                    1 => (x0 - py, y0 + px - justify),
+                    2 => (x0 - px + justify, y0 - py),
+                    3 => (x0 + py, y0 - px + justify),
+                    _ => (x0 + px - justify, y0 + py),
+                };
+            }
+
+            for (int i = 0; i + 3 < segments.Length; i += 4)
+            {
+                var a = Place(segments[i], segments[i + 1]);
+                var b = Place(segments[i + 2], segments[i + 3]);
+                MvdiText.Stroke(image, a.X, a.Y, b.X, b.Y, penWidth, penHeight, foreground);
+            }
+        }
+
+        if (_command.IsSupplementary)
+        {
+            DrawGlyph(MvdiFont.ForSupplementary(_command.SupplementaryCode), MvdiText.WidthClass(_command.SupplementaryCode, supplementary: true));
+        }
+        else
+        {
+            DrawGlyph(MvdiFont.ForChar(glyphChar), MvdiText.WidthClass(glyphChar, supplementary: false));
+        }
+
+        // ANSI X3.110 5.3.2.1: a non-spacing accent that came before this character is drawn
+        // at the same cursor. The decoder draws it as a character of its own that does not move
+        // the cursor, so it takes its own width class and its own leftmost column.
+        if (_command.OverlayAccentCode is int accentCode)
+        {
+            DrawGlyph(MvdiFont.ForSupplementary(accentCode), MvdiText.WidthClass(accentCode, supplementary: true));
         }
     }
 

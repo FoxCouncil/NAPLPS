@@ -67,4 +67,7 @@ public class DrawableRepeat : Drawable, IDrawable
     }
 
     public bool IsRepeatToEOL => _isRepeatToEOL;
+
+    /// <summary>The corners the repeated characters are drawn from, where the parser laid the run out.</summary>
+    public IReadOnlyList<Vector3>? Pens => _command.RepeatPens;
 }

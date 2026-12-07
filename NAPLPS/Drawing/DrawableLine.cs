@@ -222,33 +222,91 @@ public class DrawableLine : Drawable, IDrawable
             }
         }
 
-        int dx = Math.Abs(x1 - x0);
-        int dy = -Math.Abs(y1 - y0);
-        int sx = x0 < x1 ? 1 : -1;
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx + dy;
-
-        while (true)
+        if (!Options.AuthenticGeometry)
         {
-            StampPel(x0, y0);
+            // The plain Bresenham line the library has always drawn outside Prodigy.
+            int dx = Math.Abs(x1 - x0);
+            int dy = -Math.Abs(y1 - y0);
+            int sx = x0 < x1 ? 1 : -1;
+            int sy = y0 < y1 ? 1 : -1;
+            int err = dx + dy;
 
-            if (x0 == x1 && y0 == y1)
+            while (true)
             {
-                break;
+                StampPel(x0, y0);
+
+                if (x0 == x1 && y0 == y1)
+                {
+                    break;
+                }
+
+                int e2 = 2 * err;
+
+                if (e2 >= dy)
+                {
+                    err += dy;
+                    x0 += sx;
+                }
+
+                if (e2 <= dx)
+                {
+                    err += dx;
+                    y0 += sy;
+                }
             }
 
-            int e2 = 2 * err;
+            return;
+        }
 
-            if (e2 >= dy)
+        // The Prodigy screen driver steps a line from its lower end. The error term starts at
+        // minus half the longer side, and the shorter side steps when it goes above zero.
+        // Measured on the MVDI decoder's glyph strokes, which go through the same line routine,
+        // and then on all Prodigy examples: 188 pages closer to the device, none further.
+        if (y0 < y1)
+        {
+            (x0, y0, x1, y1) = (x1, y1, x0, y0);
+        }
+
+        int lengthX = Math.Abs(x1 - x0);
+        int lengthY = y0 - y1;
+        int stepX = x0 < x1 ? 1 : -1;
+
+        StampPel(x0, y0);
+
+        if (lengthX > lengthY)
+        {
+            int error = -(lengthX / 2);
+
+            for (int i = 0; i < lengthX; i++)
             {
-                err += dy;
-                x0 += sx;
+                x0 += stepX;
+                error += lengthY;
+
+                if (error > 0)
+                {
+                    y0--;
+                    error -= lengthX;
+                }
+
+                StampPel(x0, y0);
             }
+        }
+        else
+        {
+            int error = -(lengthY / 2);
 
-            if (e2 <= dx)
+            for (int i = 0; i < lengthY; i++)
             {
-                err += dx;
-                y0 += sy;
+                y0--;
+                error += lengthX;
+
+                if (error > 0)
+                {
+                    x0 += stepX;
+                    error -= lengthY;
+                }
+
+                StampPel(x0, y0);
             }
         }
     }

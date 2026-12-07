@@ -30,6 +30,25 @@ public class DrawableRectangleOutlined : Drawable, IDrawable
 
         var (brush, pen) = GetBrushAndPenFromFillableCommand(size, state);
 
+        // Authentic mode: the device draws the outline as four lines with the logical pel, the
+        // same as the set-and-outline rectangle (see DrawableRectangleSetOutlined).
+        if (Options.AuthenticGeometry && _command.Texture.LineTexture == NaplpsTexture.LineTextures.Solid)
+        {
+            var (dxMin, dxMax, dyMin, dyMax, _, _) = GetDashPel(size);
+            var outlineColor = GetOutlineColor();
+            var tl = new PointF(x1, y1);
+            var tr = new PointF(x2, y1);
+            var br = new PointF(x2, y2);
+            var bl = new PointF(x1, y2);
+
+            DrawableLine.PlotSweptPelLine(image, tl, tr, dxMin, dxMax, dyMin, dyMax, outlineColor);
+            DrawableLine.PlotSweptPelLine(image, tr, br, dxMin, dxMax, dyMin, dyMax, outlineColor);
+            DrawableLine.PlotSweptPelLine(image, br, bl, dxMin, dxMax, dyMin, dyMax, outlineColor);
+            DrawableLine.PlotSweptPelLine(image, bl, tl, dxMin, dxMax, dyMin, dyMax, outlineColor);
+
+            return;
+        }
+
         float outlineWidth = GetPenWidth(size);
         // Inset by half pen width so the stroke falls entirely inside the boundary,
         // matching PP3's Bresenham line drawing which places pixels AT the boundary.

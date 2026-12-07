@@ -46,7 +46,12 @@ public class DrawablePoint : Drawable, IDrawable
         float pelW = MathF.Max(1f, dxMax - dxMin);
         float pelH = MathF.Max(1f, dyMax - dyMin);
 
-        var (brush, pen) = GetBrushAndPenFromFillableCommand(size, state);
+        // X3.110 5.3.3.1.4: POINT "draws a point whose size is determined by the logical pel
+        // size, and whose color is determined by the drawing color". The fill pattern of
+        // TEXTURE is for filled areas, not for points: the MVDI decoder draws the menu boxes
+        // of Screens From Preview Disks/travel-focus, which are points with a large pel under
+        // a hatched texture, solid.
+        var brush = Brushes.Solid(GetOutlineColor());
 
         image.Mutate(x =>
         {

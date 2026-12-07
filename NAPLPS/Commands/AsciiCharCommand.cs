@@ -123,14 +123,7 @@ public class AsciiCharCommand : NaplpsCommand
                 // mode. X3.110: "if the subsequent cursor movement would cause part of the
                 // character field to be ... outside the active field, then an automatic
                 // <carriage return> <linefeed> is executed."
-                if (FieldWrapArmed(state) && CellExceedsFarEdge(state))
-                {
-                    PerformAutoWrap(state);
-                    state.AutoWrapJustOccurred = true;
-                }
-
-                DrawPen = state.Pen;
-                MovePen(state);
+                DrawPen = PlaceProdigyCharacter(state, MvdiText.WidthClass(IsSupplementary ? SupplementaryCode : asciiCharacter, IsSupplementary));
             }
             else
             {
@@ -156,6 +149,36 @@ public class AsciiCharCommand : NaplpsCommand
             state.SyncAfterTextMove();
             state.LastCharPen = state.Pen;
         }
+    }
+
+    /// <summary>
+    /// Places one character of the given width class on Prodigy: the automatic wrap at the
+    /// field's or the screen's edge, then the decoder's own cursor arithmetic. Returns the
+    /// corner the character is drawn from. A REPEAT places each of its characters this way too.
+    /// </summary>
+    internal static Vector3 PlaceProdigyCharacter(NaplpsState state, int widthClass)
+    {
+        if (FieldWrapArmed(state))
+        {
+            if (CellExceedsFarEdge(state))
+            {
+                PerformAutoWrap(state);
+                state.AutoWrapJustOccurred = true;
+            }
+        }
+        else if (CellExceedsScreenEdge(state))
+        {
+            // Where the field does not govern the cursor, the decoder's active field is the
+            // unit screen, and text wraps at its edge. Measured on the MVDI decoder: a line
+            // that runs to the right edge goes on at the left of the next row
+            // (Tests/char_grid, and "END" at row 15, column 39).
+            PerformScreenWrap(state);
+            state.AutoWrapJustOccurred = true;
+        }
+
+        AdvanceProdigyPen(state, widthClass, out var drawPen);
+
+        return drawPen;
     }
 
     /// <summary>
@@ -279,6 +302,76 @@ public class AsciiCharCommand : NaplpsCommand
             TextPath.Up => field.Height > 0 && pen.Y + state.CharSize.Y > field.Top + EdgeEpsilon,
             _ => false
         };
+    }
+
+    /// <summary>
+    /// True when the character field about to be placed pokes past the unit screen along the
+    /// text path. The unit screen is the decoder's active field wherever the FIELD command's
+    /// rectangle does not hold the cursor.
+    /// </summary>
+    private static bool CellExceedsScreenEdge(NaplpsState state)
+    {
+        var pen = state.Pen;
+
+        return state.TextPath switch
+        {
+            TextPath.Right => pen.X + Math.Abs(state.CharSize.X) > 1f + EdgeEpsilon,
+            TextPath.Left => pen.X < -EdgeEpsilon,
+            TextPath.Down => pen.Y < -EdgeEpsilon,
+            TextPath.Up => pen.Y + Math.Abs(state.CharSize.Y) > 1f + EdgeEpsilon,
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// The automatic carriage return and linefeed on the unit screen: back to the screen's
+    /// near edge along the path and one row on. A row that would leave the bottom of the unit
+    /// screen goes to the top of the display instead, as the decoder's linefeed does.
+    /// </summary>
+    private static void PerformScreenWrap(NaplpsState state)
+    {
+        var pen = state.Pen;
+        float charWidth = Math.Abs(state.CharSize.X);
+        float charHeight = Math.Abs(state.CharSize.Y);
+
+        float interrowMultiplier = state.TextInterrowSpacing switch
+        {
+            TextInterrowSpacing.FiveQuarters => 1.25f,
+            TextInterrowSpacing.ThreeHalves => 1.5f,
+            TextInterrowSpacing.Two => 2.0f,
+            _ => 1.0f
+        };
+
+        switch (state.TextPath)
+        {
+            case TextPath.Right:
+            case TextPath.Left:
+            {
+                pen.X = state.TextPath == TextPath.Right ? 0f : 1f - charWidth;
+                pen.Y -= charHeight * interrowMultiplier;
+
+                if (pen.Y < 0f)
+                {
+                    pen.Y = NaplpsUtils.ProdigyDisplayRatio - charHeight;
+                }
+            }
+            break;
+
+            case TextPath.Down:
+            case TextPath.Up:
+            {
+                pen.Y = state.TextPath == TextPath.Up ? 0f : 1f - charHeight;
+                pen.X += charWidth * interrowMultiplier;
+
+                if (pen.X + charWidth > 1f + EdgeEpsilon)
+                {
+                    pen.X = 0f;
+                }
+            }
+            break;
+        }
+
+        state.Pen = pen;
     }
 
     /// <summary>
@@ -462,39 +555,17 @@ public class AsciiCharCommand : NaplpsCommand
     /// </summary>
     public static void AdvancePen(NaplpsState state, char character)
     {
-        var pen = state.Pen;
-
-        // PP3 confirmed: Spacing=One advances by full charW (pixel-counted at 640px).
-        // Spacing=Proportional uses charW * row8[class]/8 ratio.
-        float advance;
-
         if (state.SystemType == NaplpsSystemType.Prodigy)
         {
-            // MVDI supports proportional + 3 fixed horizontal spacing modes (confirmed via the
-            // Prodigy authoring tool). Fixed spacing advances by the full character cell (device
-            // pitch = round(CharSize.X*640): 15px@0.0234, 16px@0.0250) times the fixed
-            // multiplier; proportional advances per glyph. Verified against the reference render golden
-            // run pitch.
-            if (state.TextSpacing == TextSpacing.Proportional)
-            {
-                // Exact Prodigy proportional advance (per-glyph integer metric keyed on AdvanceWidth
-                // + char-size register). Replaces the _displacementTable approximation that clamped
-                // size to k=6..11 and drifted.
-                advance = (float)MvdiFont.ProdigyProportionalAdvanceNorm(character, state.CharSize.X);
-            }
-            else
-            {
-                float mult = state.TextSpacing switch
-                {
-                    TextSpacing.FiveQuarters => 1.25f,
-                    TextSpacing.ThreeHalves => 1.5f,
-                    _ => 1.0f
-                };
+            AdvanceProdigyPen(state, MvdiText.WidthClass(character, supplementary: false), out _);
 
-                advance = state.CharSize.X * mult;
-            }
+            return;
         }
-        else if (state.TextSpacing == TextSpacing.Proportional)
+
+        var pen = state.Pen;
+        float advance;
+
+        if (state.TextSpacing == TextSpacing.Proportional)
         {
             // advance = charW * displacement[row][class] / n
             // where n = floor(charW * 256), row = clamp(n, 6, 11) - 6
@@ -527,6 +598,32 @@ public class AsciiCharCommand : NaplpsCommand
         }
 
         state.Pen = pen;
+    }
+
+    /// <summary>
+    /// Moves the pen for one character of the given width class the way the MVDI decoder does
+    /// (see <see cref="MvdiText.Advance"/>): by the full character step under fixed spacing,
+    /// by the width class's displacement under proportional spacing, along the axis the
+    /// rotation and the path give. <paramref name="drawPen"/> is the corner of the character
+    /// field the glyph is drawn from.
+    /// </summary>
+    internal static void AdvanceProdigyPen(NaplpsState state, int widthClass, out Vector3 drawPen)
+    {
+        var pen = state.Pen;
+        int x = MvdiText.ToInternal(pen.X);
+        int y = MvdiText.ToInternal(pen.Y);
+        int charWidth = Math.Max(1, Math.Abs(MvdiText.ToInternal(state.CharSize.X)));
+        int charHeight = Math.Max(1, Math.Abs(MvdiText.ToInternal(state.CharSize.Y)));
+
+        MvdiText.Advance((int)state.TextRotation, (int)state.TextPath, (int)state.TextSpacing, (int)state.TextInterrowSpacing, charWidth, charHeight, widthClass, ref x, ref y, out int drawX, out int drawY);
+
+        // Only what the decoder adds is applied, so an axis the character does not move along
+        // keeps its value to the last bit.
+        int startX = MvdiText.ToInternal(pen.X);
+        int startY = MvdiText.ToInternal(pen.Y);
+
+        drawPen = new Vector3(pen.X + MvdiText.ToNormalized(drawX - startX), pen.Y + MvdiText.ToNormalized(drawY - startY), pen.Z);
+        state.Pen = new Vector3(pen.X + MvdiText.ToNormalized(x - startX), pen.Y + MvdiText.ToNormalized(y - startY), pen.Z);
     }
 
     /// <summary>

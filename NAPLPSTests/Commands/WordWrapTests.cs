@@ -11,6 +11,12 @@ public class WordWrapTests
     private const float CharH = 5.0f / 128.0f;     // 0.0390625
 
     /// <summary>
+    /// How far the Prodigy decoder moves the cursor for a character 1/40 wide. It keeps
+    /// positions in whole units of 1/16384, and 1/40 is 409.6 of them: the step is 409.
+    /// </summary>
+    private const float DeviceCharW = 409f / 16384f;
+
+    /// <summary>
     /// Defaults to Prodigy: the exact-edge check-before-draw and word retraction are
     /// device-verified MVDI behaviors and gated to Prodigy content. The legacy tests pass
     /// prodigy: false to exercise the unchanged generic-NAPLPS wrap.
@@ -99,7 +105,7 @@ public class WordWrapTests
         Assert.IsTrue(state.AutoWrapJustOccurred, "the space must have tripped the wrap");
         Assert.AreEqual(0f, cmd.DrawPen.X, 1e-6f, "the space is placed at the new line start");
         Assert.AreEqual(0.4f - CharH, cmd.DrawPen.Y, 1e-6f, "the space sits on the next row");
-        Assert.AreEqual(CharW, state.Pen.X, 1e-6f, "the pen advances past the wrapped space");
+        Assert.AreEqual(DeviceCharW, state.Pen.X, 1e-6f, "the pen advances past the wrapped space");
     }
 
     /// <summary>
@@ -224,16 +230,16 @@ public class WordWrapTests
         Type(state, ' ');                 // column 2
         var cmdC = Type(state, 'C');      // column 3 - the last cell that fits
         Assert.IsFalse(state.AutoWrapJustOccurred);
-        Assert.AreEqual(0.075f, cmdC.DrawPen.X, 1e-6f);
+        Assert.AreEqual(3 * DeviceCharW, cmdC.DrawPen.X, 1e-6f);
 
         var cmdD = Type(state, 'D');      // cell would poke past the edge -> wraps alone
 
         Assert.IsTrue(state.AutoWrapJustOccurred, "D must have tripped the wrap");
-        Assert.AreEqual(0.075f, cmdC.DrawPen.X, 1e-6f, "C stays where it was drawn");
+        Assert.AreEqual(3 * DeviceCharW, cmdC.DrawPen.X, 1e-6f, "C stays where it was drawn");
         Assert.AreEqual(0.4f, cmdC.DrawPen.Y, 1e-6f);
         Assert.AreEqual(0f, cmdD.DrawPen.X, 1e-6f, "D opens the new row");
         Assert.AreEqual(0.4f - CharH, cmdD.DrawPen.Y, 1e-6f);
-        Assert.AreEqual(CharW, state.Pen.X, 1e-6f, "the pen sits past the wrapped character");
+        Assert.AreEqual(DeviceCharW, state.Pen.X, 1e-6f, "the pen sits past the wrapped character");
     }
 
     /// <summary>
@@ -359,7 +365,7 @@ public class WordWrapTests
 
         Assert.IsTrue(state.AutoWrapJustOccurred, "the run must have wrapped");
         Assert.AreEqual(0.3f - CharH, state.Pen.Y, 1e-6f, "wrapped row's cell top must abut the field top");
-        Assert.AreEqual(CharW, state.Pen.X, 1e-6f, "the wrapping character opens the new row and the pen advances past it");
+        Assert.AreEqual(DeviceCharW, state.Pen.X, 1e-6f, "the wrapping character opens the new row and the pen advances past it");
     }
 
     /// <summary>
