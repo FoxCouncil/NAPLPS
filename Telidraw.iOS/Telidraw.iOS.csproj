@@ -10,7 +10,10 @@
 		<!-- The version of the app is the version of the library, read from the one place that
 		     holds it (NAPLPS.csproj, as macos/build-app.sh reads it). -->
 		<ApplicationDisplayVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../NAPLPS/NAPLPS.csproj')), '&lt;InformationalVersion&gt;([^&lt;]*)&lt;').Groups[1].Value)</ApplicationDisplayVersion>
+		<!-- CFBundleVersion. A delivery build gets BUILD_NUMBER (the workflow run number), so that
+		     every upload to App Store Connect has a number higher than the one before it. -->
 		<ApplicationVersion>1</ApplicationVersion>
+		<ApplicationVersion Condition="'$(BUILD_NUMBER)' != ''">$(BUILD_NUMBER)</ApplicationVersion>
 		<!-- The icon set in Assets.xcassets. AppIcon-1024.png is the Mac app's icon
 		     (macos/naplps.iconset/icon_512x512@2x.png) scaled to 13/16 with nearest-neighbor
 		     sampling, so the pixel art stays crisp, and centered on white: an iOS icon must be
@@ -26,6 +29,13 @@
 		<!-- The repo's example corpus, bundled at Telidraw.iOS.app/Examples/... so File > Open
 		     Example works offline. Same set the Pages build serves: every .nap, any case. -->
 		<BundleResource Include="..\Examples\**\*.nap;..\Examples\**\*.NAP" LogicalName="Examples/%(RecursiveDir)%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- The privacy manifest that the App Store asks for, at the root of the bundle. Its three
+		     entries are the required reason APIs that the .NET runtime and base library call in
+		     every app (Microsoft Learn, "Apple privacy manifest"). The app itself collects no data. -->
+		<BundleResource Update="Resources\PrivacyInfo.xcprivacy" LogicalName="PrivacyInfo.xcprivacy" />
 	</ItemGroup>
 
 	<ItemGroup>

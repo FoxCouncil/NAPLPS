@@ -1,0 +1,98 @@
+# iPad app build + App Store delivery. The Mac counterpart is macos.yml.
+#
+# workflow_dispatch only -> distribution build gated by the "appstore" environment (a required
+# reviewer approves every run before any secret is released): signs with Apple Distribution
+# and the App Store provisioning profile, packages the .ipa, and uploads it to TestFlight.
+#
+# There is no build on push: the iPad head takes about 8 minutes of AOT compilation, and the
+# shared code it is made of is built and tested by ci.yml on every push.
+#
+# All actions are first-party and SHA-pinned. The appstore environment provides the secrets:
+#   MAC_DIST_CERT_P12, MAC_DIST_CERT_PASSWORD   the Apple Distribution certificate (the same one
+#                                               that signs the Mac app: it is valid for iOS too)
+#   IOS_PROFILE_APP                             App Store profile of com.foxcouncil.telidraw, base64
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8       App Store Connect API key
+name: iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload to TestFlight
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  appstore:
+    name: App Store (TestFlight)
+    # The iOS workload of .NET 10 needs Xcode 26, which the macos-26 image has.
+    runs-on: macos-26
+    environment: appstore
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install ios workload
+        run: dotnet workload install ios
+
+      # Ephemeral keychain: created fresh, populated from secrets, destroyed with the VM.
+      # The p12 file is deleted the moment it is imported.
+      - name: Import distribution certificate
+        env:
+          MAC_DIST_CERT_P12: ${{ secrets.MAC_DIST_CERT_P12 }}
+          MAC_DIST_CERT_PASSWORD: ${{ secrets.MAC_DIST_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          printf '%s' "$MAC_DIST_CERT_P12" | base64 -d > "$RUNNER_TEMP/dist.p12"
+          security import "$RUNNER_TEMP/dist.p12" -k "$KEYCHAIN" -P "$MAC_DIST_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/dist.p12"
+          security list-keychains -d user -s "$KEYCHAIN" "$HOME/Library/Keychains/login.keychain-db"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+
+      - name: Install provisioning profile
+        env:
+          IOS_PROFILE_APP_B64: ${{ secrets.IOS_PROFILE_APP }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/profiles"
+          printf '%s' "$IOS_PROFILE_APP_B64" | base64 -d > "$RUNNER_TEMP/profiles/app.mobileprovision"
+
+      - name: Build signed ipa
+        env:
+          IOS_PROFILE_APP: ${{ runner.temp }}/profiles/app.mobileprovision
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: bash ios/build-appstore.sh "$RUNNER_TEMP/out"
+
+      # Kept for 90 days, as the Mac pkg is: this is the artifact that went to TestFlight.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: Telidraw-appstore-ipa
+          path: ${{ runner.temp }}/out/Telidraw.ipa
+          retention-days: 90
+
+      # The App Store Connect API key replaces any Apple ID credential: no account password
+      # or 2FA material ever reaches CI, and the key can be role- and app-scoped in ASC.
+      - name: Upload to TestFlight
+        if: ${{ inputs.upload }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          jq -n --arg kid "$ASC_KEY_ID" --arg iss "$ASC_ISSUER_ID" --arg key "$(printf '%s' "$ASC_KEY_P8" | base64 -d)" \
+            '{key_id: $kid, issuer_id: $iss, key: $key, in_house: false}' > "$RUNNER_TEMP/asc.json"
+          fastlane pilot upload \
+            --api_key_path "$RUNNER_TEMP/asc.json" \
+            --ipa "$RUNNER_TEMP/out/Telidraw.ipa" \
+            --app_platform ios \
+            --app_identifier com.foxcouncil.telidraw \
+            --skip_waiting_for_build_processing
+          rm -f "$RUNNER_TEMP/asc.json"
