@@ -7,6 +7,10 @@
     <RootNamespace>NAPLPSWasm</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <BlazorWebAssemblyLoadAllGlobalizationData>false</BlazorWebAssemblyLoadAllGlobalizationData>
+
+    <!-- Required by StreamExports.cs: the source generator for [JSExport] and [JSImport]
+         writes its marshalling code with pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
