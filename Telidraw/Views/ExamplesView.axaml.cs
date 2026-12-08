@@ -13,9 +13,10 @@ public partial class ExamplesView : UserControl
         DataContext = new ExamplesViewModel();
     }
 
-    private void OnListDoubleTapped(object? sender, TappedEventArgs e)
+    private void OnTreeDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (DataContext is ExamplesViewModel vm && vm.OpenCommand.CanExecute(null))
+        // A double tap on a file opens it. On a folder the tree itself opens or closes the folder.
+        if (DataContext is ExamplesViewModel { SelectedNode.IsFolder: false } vm && vm.OpenCommand.CanExecute(null))
         {
             vm.OpenCommand.Execute(null);
         }
@@ -39,6 +40,6 @@ public partial class ExamplesView : UserControl
         await vm.LoadAsync();
         await dialog;
 
-        return vm.IsCommitted ? vm.SelectedExample?.RelativePath : null;
+        return vm.IsCommitted ? vm.SelectedPath : null;
     }
 }

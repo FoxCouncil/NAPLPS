@@ -14,6 +14,17 @@
 			<Button Content="Cancel" Command="{Binding CancelCommand}" Width="90" HorizontalContentAlignment="Center" IsCancel="True"/>
 		</StackPanel>
 
-		<ListBox ItemsSource="{Binding Examples}" SelectedItem="{Binding SelectedExample}" DoubleTapped="OnListDoubleTapped"/>
+		<TreeView Name="ExampleTree" ItemsSource="{Binding Roots}" SelectedItem="{Binding SelectedNode}" DoubleTapped="OnTreeDoubleTapped">
+			<TreeView.Styles>
+				<Style Selector="TreeViewItem" x:DataType="vm:ExampleNode">
+					<Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+				</Style>
+			</TreeView.Styles>
+			<TreeView.ItemTemplate>
+				<TreeDataTemplate DataType="vm:ExampleNode" ItemsSource="{Binding Children}">
+					<TextBlock Text="{Binding Name}"/>
+				</TreeDataTemplate>
+			</TreeView.ItemTemplate>
+		</TreeView>
 	</DockPanel>
 </UserControl>

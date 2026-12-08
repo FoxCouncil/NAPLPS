@@ -22,6 +22,10 @@ public static class Home
     /// raw endpoint serves it as octet-stream, which forces a download instead.</summary>
     private const string SpecPdf = "docs/naplps_standard_-_ansi_x3.110-1983_smaller.pdf";
 
+    /// <summary>The render that plays in the hero, by its path under Examples/: the history of
+    /// NAPLPS, drawn as a NAPLPS page in Telidraw. Without its baseline the hero is text only.</summary>
+    private const string Featured = "telidraw/naplps_history.nap";
+
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UseAdvancedExtensions()
         .Build();
@@ -59,7 +63,10 @@ public static class Home
             renders.FirstOrDefault()?.PosterAsset, 0, ld,
             "NAPLPS, Telidraw, Telidon, Prodigy, videotex, ANSI X3.110, retrocomputing, vector graphics"));
 
-        sb.AppendLine("<section class='hero'>");
+        var featured = renders.FirstOrDefault(r => r.SourceRelative.Equals(Featured, StringComparison.OrdinalIgnoreCase));
+
+        sb.AppendLine(featured is null ? "<section class='hero'>" : "<section class='hero featured'>");
+        sb.AppendLine("<div class='pitch'>");
         sb.AppendLine("<h1>Telidraw</h1>");
         sb.AppendLine("<p class='tagline'>A NAPLPS toolkit and editor for the modern web. Parse, render, author and export "
                     + $"<a href='{SpecPdf}' target='_blank' rel='noopener'>ANSI X3.110-1983</a> videotex artwork.</p>");
@@ -67,6 +74,17 @@ public static class Home
         sb.AppendLine("<a class='button primary' href='editor/'>Open the editor</a>");
         sb.AppendLine($"<a class='button' href='gallery/index.html'>Browse {renders.Count:N0} renders</a>");
         sb.AppendLine("</p>");
+        sb.AppendLine("</div>");
+
+        if (featured is not null)
+        {
+            // The whole animation, not the still: it is the one render on the page that plays,
+            // and it draws itself the way the page went down a videotex line.
+            sb.AppendLine($"<a class='feature' href='r/{featured.Slug}.html'>");
+            sb.AppendLine($"<img src='{featured.ApngAsset}' width='{featured.Width}' height='{featured.Height}' alt='{Html.Encode(featured.Title)}'>");
+            sb.AppendLine("</a>");
+        }
+
         sb.AppendLine("</section>");
 
         sb.AppendLine("<article class='readme'>");

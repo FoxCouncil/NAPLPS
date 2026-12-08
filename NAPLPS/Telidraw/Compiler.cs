@@ -1026,6 +1026,15 @@ public sealed class Compiler
         var bareCmd = new NaplpsCommand(null, opcode, operands);
         _format.Commands.Add(new NaplpsSequence(_format.State.Clone(), bareCmd));
 
+        // A first byte that resolves through a two-byte JIS kanji set (the shifts and the
+        // designations of the raw statements before this one are mirrored on the state) is a
+        // character. It is not the PDI command with the same code: 0x21 is a row of the kanji
+        // set here, not DOMAIN, and 0x24 is the hiragana row, not POINT SET.
+        if (_format.State.IsJisByte(opcode))
+        {
+            return;
+        }
+
         // Pen tracking: when raw bytes encode a position-changing PDI command, mirror its
         // pen-end side effect onto the pen tracker so that subsequent high-level commands
         // (polygon, arc) compute relative deltas from the right anchor.

@@ -78,10 +78,21 @@ public class DrawContext : IDisposable
     public bool HardText { get; set; }
 
     /// <summary>
-    /// Render text with MVDI's vector-stroke font (see <see cref="MvdiFont"/>).
-    /// Defaults on for Prodigy (its authentic character generator), off otherwise.
+    /// The engine that draws the text (see <see cref="Drawing.TextEngine"/>). Every system starts
+    /// with <see cref="Drawing.TextEngine.Default"/>, the strokes of the MVDI decoder.
     /// </summary>
-    public bool UseMvdiFont { get; set; }
+    public TextEngine TextEngine { get; set; } = TextEngine.Default;
+
+    /// <summary>
+    /// True when the text engine is MVDI's vector-stroke font (see <see cref="MvdiFont"/>).
+    /// Setting it picks that engine, or the TrueType engine. This is the older form of
+    /// <see cref="TextEngine"/>.
+    /// </summary>
+    public bool UseMvdiFont
+    {
+        get => TextEngine == TextEngine.Mvdi;
+        set => TextEngine = value ? TextEngine.Mvdi : TextEngine.TrueType;
+    }
 
     /// <summary>
     /// Render geometry with the integer pel plotter and no anti-aliasing
@@ -111,6 +122,9 @@ public class DrawContext : IDisposable
 
     public DrawContext() { }
 
+    // AotInstances.Name is never called. This keeps it through trimming, so that a compiler that
+    // works ahead of time sees the Rgba32 code it names (see AotInstances).
+    [System.Diagnostics.CodeAnalysis.DynamicDependency(nameof(AotInstances.Name), typeof(AotInstances))]
     public DrawContext(NaplpsFormat naplps, Size size)
     {
         NAPLPS = naplps ?? throw new ArgumentNullException(nameof(naplps));
@@ -129,10 +143,6 @@ public class DrawContext : IDisposable
             ? NaplpsUtils.ProdigyDisplayRatio
             : NaplpsUtils.DefaultDisplayRatio;
 
-        // Prodigy's device-resolution character generator produced hard-edged text drawn from
-        // MVDI's own vector-stroke font.
-        UseMvdiFont = NAPLPS.SystemType == NaplpsSystemType.Prodigy;
-
         // The original device line rasterizer drew hard staircased strokes; match it for Prodigy.
         AuthenticGeometry = NAPLPS.SystemType == NaplpsSystemType.Prodigy;
     }
@@ -144,6 +154,7 @@ public class DrawContext : IDisposable
         // Build running CLUT palette to detect mid-stream palette changes
         var clutPalette = new Dictionary<byte, NaplpsColor>(NAPLPS.Commands[0].State.ColorMap);
         bool clutDirty = false;
+        uint scanned = 0;
 
         foreach (var seq in NAPLPS.Commands)
         {
@@ -161,9 +172,36 @@ public class DrawContext : IDisposable
                 clutDirty = true;
             }
 
+            if (scanned == sequenceNumber)
+            {
+                break;
+            }
+
+            scanned++;
+        }
+
+        // If the palette changed, the picture comes from a CLUT-correct re-render, so the output
+        // shows retroactive palette effects (e.g., eye blink). That re-render clears the canvas
+        // and draws every command again. The plain draw is thus not made in that case: it gave
+        // pixels that were all drawn over, and it doubled the time of every page that sets a colour.
+        bool clutRender = clutDirty && !PaletteAnimationMode;
+
+        foreach (var seq in NAPLPS.Commands)
+        {
+            var command = seq.Command;
+            var state = seq.State;
+
             if (IsShown(seq))
             {
-                RenderCommand(command, state);
+                if (!clutRender)
+                {
+                    RenderCommand(command, state);
+                }
+                else if (command is AsciiCharCommand asciiChar && !asciiChar.IsDiscarded)
+                {
+                    // What the plain draw leaves behind apart from pixels: the last character shown.
+                    _lastDisplayedChar = asciiChar;
+                }
             }
 
             if (CurrentIndex == sequenceNumber)
@@ -174,9 +212,7 @@ public class DrawContext : IDisposable
             CurrentIndex++;
         }
 
-        // If palette changed during rendering, do a final CLUT-correct re-render
-        // so the output shows retroactive palette effects (e.g., eye blink).
-        if (clutDirty && !PaletteAnimationMode)
+        if (clutRender)
         {
             ClutReRender(clutPalette, (int)Math.Min(sequenceNumber, TotalFrames));
         }
@@ -186,14 +222,22 @@ public class DrawContext : IDisposable
     }
 
     /// <summary>
-    /// Draws command by command with a pause between each, so the picture appears the way a
-    /// videotex terminal built it. When <see cref="BaudRate"/> is set each command waits for as
-    /// long as its own bytes would have taken to arrive; <paramref name="delay"/> is the flat
-    /// per-command fallback used when pacing is off.
+    /// Draws command by command, so the picture appears the way a videotex terminal built it.
+    /// When <see cref="BaudRate"/> is set the draw follows the line clock: a command shows when
+    /// its bytes would have arrived. <paramref name="delay"/> is the flat per-command fallback
+    /// used when pacing is off.
     /// </summary>
     public async Task RenderAsync(CancellationToken cancellationToken, uint delay)
     {
         BeginRender();
+
+        // The paced draw waits for the line clock, not for a fixed time after each command. A fixed
+        // pause per command adds the drawing time and the overshoot of the timer to every command,
+        // and it gives no time to the commands that draw nothing, so the draw leaves the line rate.
+        var lineClock = new NaplpsLineClock(BaudRate);
+        var elapsed = new System.Diagnostics.Stopwatch();
+        double lastPause = 0;
+        int remaining = NAPLPS.Commands.Count;
 
         foreach (var sequence in NAPLPS.Commands)
         {
@@ -202,33 +246,73 @@ public class DrawContext : IDisposable
             var (command, state) = sequence;
             var drawable = IsShown(sequence) ? RenderCommand(command, state) : null;
 
-            OnImageUpdated?.Invoke();
+            // The hold of a valid WAIT: its coded interval, in tenths of a second on the line
+            // (X3.110 5.3.2.8.2). 0 for every other command.
+            int waitMilliseconds = command is WaitCommand waitCmd ? NaplpsBaud.WaitMilliseconds(waitCmd) : 0;
+            bool wait = waitMilliseconds > 0;
+            bool last = --remaining == 0;
+
+            if (BaudRate <= 0)
+            {
+                OnImageUpdated?.Invoke();
+                CurrentIndex++;
+
+                if (wait)
+                {
+                    // A WAIT holds the picture for its interval with pacing off as well: the
+                    // interval is a time, not a number of bytes on the line.
+                    await Task.Delay(TimeSpan.FromMilliseconds(waitMilliseconds), cancellationToken);
+                }
+                else if (drawable != null && delay >= 1)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(delay), cancellationToken);
+                }
+
+                continue;
+            }
+
+            // The picture goes to the screen only when the draw pauses, because the screen cannot
+            // repaint before that. A draw that is behind the line thus spends no time on pictures
+            // that are not seen, and it comes back to the line rate.
+            bool started = lineClock.Pass(sequence.CodedByteLength, drawable != null, waitMilliseconds) >= 0;
+
+            if (started && !elapsed.IsRunning)
+            {
+                elapsed.Start();
+            }
+
+            double now = elapsed.Elapsed.TotalMilliseconds;
+            bool ahead = started && lineClock.Milliseconds - now >= 1;
+            bool overdue = started && !ahead && now - lastPause >= BehindLinePauseInterval;
+
+            if (ahead || overdue || last)
+            {
+                OnImageUpdated?.Invoke();
+            }
+
             CurrentIndex++;
 
-            if (command is WaitCommand waitCmd && waitCmd.IsValid)
+            if (ahead || overdue)
             {
-                // PP3 doesn't parse WAIT timing — it processes data bytes at CPU speed.
-                // Use a short fixed delay for visual feedback (e.g., CLUT eye blink).
-                await Task.Delay(TimeSpan.FromMilliseconds(150), cancellationToken);
-            }
-            else if (drawable != null)
-            {
-                // 10 bits per byte (8N1). Paced per command from its own length - deriving one
-                // delay for the whole file and applying it to every command makes the draw time
-                // grow with the SQUARE of the command count.
-                double ms = BaudRate > 0
-                    ? NaplpsBaud.MillisecondsFor(sequence.CodedByteLength, BaudRate)
-                    : delay;
+                // The time to show the picture is part of the pause. Task.Delay drops the part of
+                // a millisecond: round up, so that the draw is not ahead of the line when the
+                // pause ends. A draw that is behind the line pauses for the shortest time, so that
+                // the screen repaints and input stays live.
+                double pause = Math.Max(1, Math.Ceiling(lineClock.Milliseconds - elapsed.Elapsed.TotalMilliseconds));
 
-                if (ms >= 1)
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(ms), cancellationToken);
-                }
+                await Task.Delay(TimeSpan.FromMilliseconds(pause), cancellationToken);
+                lastPause = elapsed.Elapsed.TotalMilliseconds;
             }
         }
 
         EndRender();
     }
+
+    /// <summary>
+    /// While the paced draw is behind the line clock, the longest time it draws without a pause,
+    /// in milliseconds.
+    /// </summary>
+    private const double BehindLinePauseInterval = 33;
 
     private void BeginRender()
     {
@@ -329,7 +413,7 @@ public class DrawContext : IDisposable
     {
         Drawable.Options.ColorGunWidth = ColorGunWidth;
         Drawable.Options.HardText = HardText;
-        Drawable.Options.UseMvdiFont = UseMvdiFont;
+        Drawable.Options.TextEngine = TextEngine;
         Drawable.Options.AuthenticGeometry = AuthenticGeometry;
         Drawable.Options.Antialias = Antialias;
         NaplpsUtils.DisplayRatio = DisplayRatio;
@@ -631,12 +715,29 @@ public class DrawContext : IDisposable
     /// </summary>
     public bool TickBlink(int deltaMs)
     {
+        return TickBlink(deltaMs, 1);
+    }
+
+    /// <summary>
+    /// Ticks the blink animator <paramref name="steps"/> times, each tick of
+    /// <paramref name="deltaMs"/>, and re-renders once if a colour changed in any of the ticks.
+    /// A caller that fell behind (a redraw took longer than a tick) gives the animator the ticks
+    /// it missed and pays for one redraw, not for one redraw for each tick.
+    /// Returns true if a re-render occurred.
+    /// </summary>
+    public bool TickBlink(int deltaMs, int steps)
+    {
         if (BlinkAnimator == null || !BlinkAnimator.HasActiveProcesses)
         {
             return false;
         }
 
-        bool changed = BlinkAnimator.Tick(deltaMs);
+        bool changed = false;
+
+        for (int i = 0; i < steps; i++)
+        {
+            changed |= BlinkAnimator.Tick(deltaMs);
+        }
 
         if (changed)
         {
@@ -906,25 +1007,59 @@ public class DrawContext : IDisposable
     /// </summary>
     private const ushort DelayDenominator = 100;
 
-    /// <summary>Transmission time of <paramref name="bytes"/>, in hundredths of a second.</summary>
-    private int BaudDelayHundredths(int bytes)
-    {
-        return Math.Max(1, (int)Math.Round(NaplpsBaud.MillisecondsFor(bytes, BaudRate) / 10.0));
-    }
+    /// <summary>
+    /// The frame grid of a baud-paced APNG, in hundredths of a second. A picture starts on the
+    /// first grid tick at or after its time on the line clock, and a tick shows the latest picture.
+    /// Thus no frame is shorter than one grid step, and the frame times do not drift from the clock.
+    ///
+    /// The step is a frame length that browsers play as written. WebKit, Blink and Gecko hold a
+    /// frame of 10 ms or less for 100 ms (ImageDecoderCG.cpp, deferred_image_decoder.cc,
+    /// FrameTimeout.h). Measured in WebKit: frames of 1/100 s and 1/120 s played for 100.0 ms each,
+    /// frames of 1/90 s and longer played as written. At 1200 baud one byte takes 8.3 ms, so a
+    /// frame for each command played up to twelve times too slowly.
+    ///
+    /// The system animator of macOS (CGAnimateImageAtURLWithBlock) holds each frame under 50 ms
+    /// for 50 ms. A step of 5 plays as written there as well, at 20 steps a second.
+    /// </summary>
+    private const int FrameGridHundredths = 2;
 
     private void RenderFrameSequence(int delayHundredths, Action<Image<Rgba32>, int> emitFrame)
     {
+        bool paced = BaudRate > 0;
+
+        // The latest picture taken from the canvas. It is written when the next picture starts.
         Image<Rgba32>? previousFrame = null;
-        int currentFrameDelayMultiplier = 1;
 
-        // Coded bytes attributed to the frame currently being held. Commands that coalesce into an
-        // unchanged frame still cost transmission time, which is why this is not just a frame count.
-        int currentFrameBytes = 0;
+        // Flat pacing: the time the picture in previousFrame is held for so far, in hundredths of
+        // a second. A command adds one base delay, and a WAIT gives its interval.
+        int currentFrameHundredths = delayHundredths;
 
-        // Emits with baud pacing when enabled, otherwise the flat per-frame delay.
-        void Emit(Image<Rgba32> frame, int multiplier, int bytes)
+        // Baud pacing: the line clock, and the grid tick the picture in previousFrame starts on.
+        // Commands that draw nothing, or that leave the picture as it was, still move the clock.
+        var lineClock = new NaplpsLineClock(BaudRate);
+        int previousTick = 0;
+
+        // Baud pacing: the grid tick at or after a time on the line clock.
+        int TickAt(double milliseconds)
         {
-            emitFrame(frame, BaudRate > 0 ? BaudDelayHundredths(bytes) : delayHundredths * multiplier);
+            return (int)Math.Ceiling(milliseconds / (FrameGridHundredths * 10.0));
+        }
+
+        // Baud pacing: takes the canvas as the picture that shows at a time on the line clock.
+        // The picture before it is written with the ticks it was held for. A picture on the same
+        // tick as the one before it takes its place.
+        void Show(double milliseconds)
+        {
+            int tick = TickAt(milliseconds);
+
+            if (previousFrame != null && tick > previousTick)
+            {
+                emitFrame(previousFrame, (tick - previousTick) * FrameGridHundredths);
+            }
+
+            previousFrame?.Dispose();
+            previousFrame = Image.Clone();
+            previousTick = tick;
         }
 
         // Running CLUT palette — tracks palette changes for CLUT animation.
@@ -957,11 +1092,18 @@ public class DrawContext : IDisposable
 
             CommandRendered?.Invoke(commandIndex, cmd, Image);
 
-            currentFrameBytes += sequence.CodedByteLength;
+            // The hold of a valid WAIT: its coded interval (X3.110 5.3.2.8.2). 0 for every other
+            // command.
+            int waitMilliseconds = cmd is WaitCommand waitCmd ? NaplpsBaud.WaitMilliseconds(waitCmd) : 0;
+            bool wait = waitMilliseconds > 0;
+
+            // Baud pacing: every command moves the line clock. The result is the time at which
+            // the picture of this command shows.
+            double shows = paced ? lineClock.Pass(sequence.CodedByteLength, drawable != null, waitMilliseconds) : -1;
 
             // WaitCommand: capture current frame with the wait duration as delay.
             // CLUT animation: if palette changed before this wait, re-render first.
-            if (cmd is WaitCommand waitCmd && waitCmd.IsValid)
+            if (wait)
             {
                 if (clutDirty)
                 {
@@ -969,42 +1111,54 @@ public class DrawContext : IDisposable
                     clutDirty = false;
                 }
 
-                // Commit the previous frame, then capture current state with wait delay
-                if (previousFrame != null)
+                if (paced)
                 {
-                    Emit(previousFrame, currentFrameDelayMultiplier, currentFrameBytes);
-                    previousFrame.Dispose();
+                    // The picture shows after the bytes of the WAIT. The clock then holds for the
+                    // interval of the WAIT.
+                    Show(shows);
                 }
+                else
+                {
+                    // Commit the previous frame, then capture current state with wait delay
+                    if (previousFrame != null)
+                    {
+                        emitFrame(previousFrame, currentFrameHundredths);
+                        previousFrame.Dispose();
+                    }
 
-                previousFrame = Image.Clone();
-                // PP3 doesn't parse WAIT timing — short fixed delay for CLUT animation frames.
-                // 150ms ≈ 15 hundredths, expressed as bytes so baud pacing honours it too.
-                currentFrameDelayMultiplier = Math.Max(1, 15 / delayHundredths);
-                currentFrameBytes = BaudRate > 0 ? (int)Math.Round(BaudRate * 0.15 / NaplpsBaud.BitsPerByte) : 0;
+                    previousFrame = Image.Clone();
+
+                    // The picture holds for the interval of the WAIT: 10 hundredths of a second
+                    // for each tenth.
+                    currentFrameHundredths = Math.Max(1, waitMilliseconds / 10);
+                }
             }
             // Only check for frame changes when something was actually drawn
             else if (drawable != null)
             {
                 if (previousFrame != null && FramesAreIdentical(Image, previousFrame))
                 {
-                    currentFrameDelayMultiplier++;
+                    currentFrameHundredths += delayHundredths;
+                }
+                else if (paced)
+                {
+                    Show(shows);
                 }
                 else
                 {
                     if (previousFrame != null)
                     {
-                        Emit(previousFrame, currentFrameDelayMultiplier, currentFrameBytes - sequence.CodedByteLength);
+                        emitFrame(previousFrame, currentFrameHundredths);
                         previousFrame.Dispose();
                     }
 
                     previousFrame = Image.Clone();
-                    currentFrameDelayMultiplier = 1;
-                    currentFrameBytes = sequence.CodedByteLength;
+                    currentFrameHundredths = delayHundredths;
                 }
             }
             else
             {
-                currentFrameDelayMultiplier++;
+                currentFrameHundredths += delayHundredths;
             }
 
             CurrentIndex++;
@@ -1013,7 +1167,16 @@ public class DrawContext : IDisposable
 
         if (previousFrame != null)
         {
-            Emit(previousFrame, currentFrameDelayMultiplier, currentFrameBytes);
+            if (paced)
+            {
+                // The last picture holds to the end of the line clock, and for one tick at least.
+                emitFrame(previousFrame, Math.Max(1, TickAt(lineClock.Milliseconds) - previousTick) * FrameGridHundredths);
+            }
+            else
+            {
+                emitFrame(previousFrame, currentFrameHundredths);
+            }
+
             previousFrame.Dispose();
         }
     }

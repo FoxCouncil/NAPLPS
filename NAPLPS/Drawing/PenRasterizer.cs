@@ -6,6 +6,7 @@
 // so hard-edged strokes look exactly as they always have.
 
 using PointF = SixLabors.ImageSharp.PointF;
+using SixLabors.ImageSharp.Advanced;
 
 namespace NAPLPS.Drawing;
 
@@ -81,8 +82,8 @@ internal static class PenRasterizer
             sorted1[i] = i;
         }
 
-        Array.Sort(keys0, sorted0);
-        Array.Sort(keys1, sorted1);
+        ValueSort.FloatsWithItems(keys0, sorted0);
+        ValueSort.FloatsWithItems(keys1, sorted1);
 
         var active = new ActiveList(edges.Count);
         int idx0 = 0, idx1 = 0;
@@ -124,15 +125,18 @@ internal static class PenRasterizer
         int scanlineWidth = maxX - minX;
         var scanline = new float[scanlineWidth];
         var intersections = new float[edges.Count * 2 + 4];
-        bool scanlineDirty = true;
+        bool scanlineDirty = false;
+
+        // The parts of the scanline that the spans of one pixel row wrote to, as pairs of first
+        // index and index after the last. Only these parts are tested and cleared. The scanline
+        // is as wide as the whole shape, and for the outline of a large shape nearly all of it
+        // stays at zero: to test and clear all of it for each row was most of the time.
+        var touched = new List<int>(32);
+        var pixelBuffer = image.Frames.RootFrame.PixelBuffer;
 
         for (int pixelLineY = minY; pixelLineY < maxY; pixelLineY++)
         {
-            if (scanlineDirty)
-            {
-                Array.Clear(scanline);
-                scanlineDirty = false;
-            }
+            scanlineDirty = false;
 
             float yPlusOne = pixelLineY + 1;
             subPixelY = pixelLineY - SubpixelDistance;
@@ -173,6 +177,16 @@ internal static class PenRasterizer
                         scanlineDirty |= subpixelWidth > 0;
                     }
 
+                    // Every write of this span is inside [touchedFirst, touchedAfter).
+                    int touchedFirst = Math.Max(startX, 0);
+                    int touchedAfter = Math.Min(endX + 1, scanline.Length);
+
+                    if (touchedFirst < touchedAfter)
+                    {
+                        touched.Add(touchedFirst);
+                        touched.Add(touchedAfter);
+                    }
+
                     int nextX = startX + 1;
                     endX = Math.Min(endX, scanline.Length);
                     nextX = Math.Max(nextX, 0);
@@ -189,18 +203,31 @@ internal static class PenRasterizer
                 }
             }
 
-            if (!scanlineDirty)
+            if (scanlineDirty)
             {
-                continue;
-            }
+                Span<Rgba32> row = pixelBuffer.DangerousGetRowSpan(pixelLineY);
 
-            for (int x = 0; x < scanlineWidth; x++)
-            {
-                if (scanline[x] >= 0.5f)
+                for (int t = 0; t < touched.Count; t += 2)
                 {
-                    image[minX + x, pixelLineY] = color;
+                    int after = touched[t + 1];
+
+                    for (int x = touched[t]; x < after; x++)
+                    {
+                        if (scanline[x] >= 0.5f)
+                        {
+                            row[minX + x] = color;
+                        }
+                    }
                 }
             }
+
+            // Back to zero for the next row, in the touched parts only.
+            for (int t = 0; t < touched.Count; t += 2)
+            {
+                Array.Clear(scanline, touched[t], touched[t + 1] - touched[t]);
+            }
+
+            touched.Clear();
         }
     }
 
@@ -481,7 +508,7 @@ internal static class PenRasterizer
 
             _count -= offset;
 
-            Array.Sort(intersections, 0, counter);
+            ValueSort.Floats(intersections, counter);
 
             return counter;
         }

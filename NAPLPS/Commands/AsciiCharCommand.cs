@@ -63,9 +63,25 @@ public class AsciiCharCommand : NaplpsCommand
     /// </summary>
     public int? OverlayAccentCode { get; }
 
+    /// <summary>
+    /// The character that stands in <see cref="AsciiCharacter"/> for a character of a JIS kanji
+    /// set: the geta mark, the usual sign for a kanji that cannot be shown.
+    /// </summary>
+    public const char JisPlaceholder = '\u3013';
+
+    /// <summary>
+    /// The JIS code of a character of a two-byte kanji set (JIS C 6226 or JIS X 0208): the first
+    /// byte is the row and the second the cell, each 0x21 to 0x7E. 0 for every other character.
+    /// The opcode of the command is the first byte as it came, and its one operand is the second.
+    /// </summary>
+    public int JisCode { get; }
+
     public AsciiCharCommand(char asciiCharacter, NaplpsState state, byte opcode, NaplpsOperands operands) : base(state, opcode, operands)
     {
         AsciiCharacter = asciiCharacter;
+
+        // A two-byte character is tagged by the decoder for the pair it has just read.
+        JisCode = state.ResolvedJisCode;
 
         // Supplementary-set origin is tagged by NaplpsState.ResolveByte for the byte just
         // resolved into this command (SS2 single-shift or LS2/LS2R locking shift).

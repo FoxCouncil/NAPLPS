@@ -502,6 +502,12 @@ public static class Pages
             .hero h1 { font-size: 46px; letter-spacing: -.02em; margin: 0 0 12px; }
             .hero .tagline { color: #8b949e; font-size: 18px; max-width: 62ch; margin: 0 0 24px; }
             .hero .cta { display: flex; gap: 12px; flex-wrap: wrap; margin: 0; }
+            /* The featured render sits beside the pitch, and under it where the page is narrow. */
+            .hero.featured { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); gap: 36px; align-items: center; }
+            .hero .feature { display: block; }
+            .hero .feature img { display: block; width: 100%; height: auto; border: 1px solid #30363d; border-radius: 8px; background: #000; }
+            .hero .feature:hover img { border-color: #58a6ff; }
+            @media (max-width: 900px) { .hero.featured { grid-template-columns: minmax(0, 1fr); } }
             .button { display: inline-block; padding: 10px 20px; border: 1px solid #30363d; border-radius: 8px; background: #161b22; color: #c9d1d9; font-weight: 600; }
             .button:hover { border-color: #58a6ff; text-decoration: none; }
             .button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }

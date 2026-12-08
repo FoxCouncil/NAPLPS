@@ -1,6 +1,7 @@
 // Copyright (c) 2026 FoxCouncil & Contributors - https://github.com/FoxCouncil/NAPLPS
 
 using PointF = SixLabors.ImageSharp.PointF;
+using SixLabors.ImageSharp.Advanced;
 
 namespace NAPLPS.Drawing;
 
@@ -105,17 +106,29 @@ internal static class ScanlineFiller
             return;
         }
 
-        // (x, edgeIndex) pairs. edgeIndex is a GLOBAL index across contours, carried purely to
-        // make the sort a total order.
-        var crossings = new List<(double X, int Edge)>(16);
+        // Every edge, with the rows it can cross. A row tests only the edges that are active on
+        // it. Before, each row tested every edge of the shape, which for a curve of some hundred
+        // points on a large canvas was most of the time of the fill. The rows of an edge are taken
+        // one row too wide on each side, and the test below is the same as before, so the
+        // crossings of a row are the same as before.
+        int edgeTotal = 0;
 
-        for (int py = yStart; py <= yEnd; py++)
+        foreach (var points in contours)
         {
-            double sampleY = py + 0.5;
+            if (points.Length >= 3)
+            {
+                edgeTotal += points.Length;
+            }
+        }
 
-            crossings.Clear();
+        var edgeA = new PointF[edgeTotal];
+        var edgeB = new PointF[edgeTotal];
+        var edgeFirstRow = new int[edgeTotal];
+        var edgeLastRow = new int[edgeTotal];
+        bool finite = true;
 
-            int edgeBase = 0;
+        {
+            int edge = 0;
 
             foreach (var points in contours)
             {
@@ -129,36 +142,118 @@ internal static class ScanlineFiller
                     var a = points[e];
                     var b = points[(e + 1) % points.Length];
 
-                    double ay = a.Y;
-                    double by = b.Y;
+                    edgeA[edge] = a;
+                    edgeB[edge] = b;
 
-                    // Half-open in Y so a vertex shared by two edges is counted exactly once.
-                    bool spans = (ay <= sampleY && by > sampleY) || (by <= sampleY && ay > sampleY);
-
-                    if (!spans)
+                    if (!float.IsFinite(a.X) || !float.IsFinite(a.Y) || !float.IsFinite(b.X) || !float.IsFinite(b.Y))
                     {
-                        continue;
+                        finite = false;
+                    }
+                    else
+                    {
+                        double low = Math.Min(a.Y, b.Y);
+                        double high = Math.Max(a.Y, b.Y);
+
+                        edgeFirstRow[edge] = (int)Math.Clamp(Math.Floor(low - 0.5) - 1, yStart, (double)yEnd + 1);
+                        edgeLastRow[edge] = (int)Math.Clamp(Math.Ceiling(high - 0.5) + 1, (double)yStart - 1, yEnd);
                     }
 
-                    double t = (sampleY - ay) / (by - ay);
-
-                    crossings.Add((a.X + t * (b.X - a.X), edgeBase + e));
+                    edge++;
                 }
+            }
+        }
 
-                edgeBase += points.Length;
+        if (!finite)
+        {
+            // A coordinate that is not a number: every edge is active on every row, as before.
+            for (int edge = 0; edge < edgeTotal; edge++)
+            {
+                edgeFirstRow[edge] = yStart;
+                edgeLastRow[edge] = yEnd;
+            }
+        }
+
+        // The edges that start on each row, as a chain for each row: rowHead is the first edge of
+        // the row and edgeNext the next one. No sort is needed to find the edges of a row.
+        var rowHead = new int[yEnd - yStart + 2];
+        var edgeNext = new int[edgeTotal];
+
+        rowHead.AsSpan().Fill(-1);
+
+        for (int edge = 0; edge < edgeTotal; edge++)
+        {
+            int slot = edgeFirstRow[edge] - yStart;
+
+            edgeNext[edge] = rowHead[slot];
+            rowHead[slot] = edge;
+        }
+
+        // The crossings of one row: x and edge index, in two arrays. The edge index is a GLOBAL
+        // index across contours, carried purely to make the sort a total order.
+        var crossX = new double[edgeTotal];
+        var crossEdge = new int[edgeTotal];
+
+        var pixelBuffer = image.Frames.RootFrame.PixelBuffer;
+        var active = new int[edgeTotal];
+        int activeCount = 0;
+
+        for (int py = yStart; py <= yEnd; py++)
+        {
+            double sampleY = py + 0.5;
+            int crossCount = 0;
+
+            for (int edge = rowHead[py - yStart]; edge >= 0; edge = edgeNext[edge])
+            {
+                active[activeCount++] = edge;
             }
 
-            if (crossings.Count < 2)
+            for (int i = 0; i < activeCount; i++)
+            {
+                int edge = active[i];
+
+                if (edgeLastRow[edge] < py)
+                {
+                    // The edge is above this row now: take it out of the active list.
+                    active[i--] = active[--activeCount];
+                    continue;
+                }
+
+                var a = edgeA[edge];
+                var b = edgeB[edge];
+
+                double ay = a.Y;
+                double by = b.Y;
+
+                // Half-open in Y so a vertex shared by two edges is counted exactly once.
+                bool spans = (ay <= sampleY && by > sampleY) || (by <= sampleY && ay > sampleY);
+
+                if (!spans)
+                {
+                    continue;
+                }
+
+                double t = (sampleY - ay) / (by - ay);
+
+                crossX[crossCount] = a.X + t * (b.X - a.X);
+                crossEdge[crossCount] = edge;
+                crossCount++;
+            }
+
+            if (crossCount < 2)
             {
                 continue;
             }
 
-            crossings.Sort(static (l, r) => l.X != r.X ? l.X.CompareTo(r.X) : l.Edge.CompareTo(r.Edge));
+            SortCrossings(crossX, crossEdge, 0, crossCount - 1);
 
-            for (int i = 0; i + 1 < crossings.Count; i += 2)
+            // The row is taken once. A write through the indexer of the image for each pixel
+            // made the fill many times slower, and it is most of the time on a large canvas.
+            Span<Rgba32> row = pixelBuffer.DangerousGetRowSpan(py);
+
+            for (int i = 0; i + 1 < crossCount; i += 2)
             {
-                double xa = crossings[i].X;
-                double xb = crossings[i + 1].X;
+                double xa = crossX[i];
+                double xb = crossX[i + 1];
 
                 // Pixel px is inside when px + 0.5 lies in [xa, xb).
                 int pxStart = (int)Math.Ceiling(xa - 0.5);
@@ -167,28 +262,119 @@ internal static class ScanlineFiller
                 if (pxStart < 0) { pxStart = 0; }
                 if (pxEnd > width - 1) { pxEnd = width - 1; }
 
+                if (pxEnd < pxStart)
+                {
+                    continue;
+                }
+
+                if (source.Pattern is not bool[,] pattern)
+                {
+                    row.Slice(pxStart, pxEnd - pxStart + 1).Fill(source.Foreground);
+                    continue;
+                }
+
+                int ph = pattern.GetLength(0);
+                int pw = pattern.GetLength(1);
+
+                // py and px are not negative here, so the tile position is the plain remainder.
+                int patternRow = py % ph;
+                int patternColumn = pxStart % pw;
+                Rgba32 foreground = source.Foreground;
+                Rgba32? background = source.Background;
+
                 for (int px = pxStart; px <= pxEnd; px++)
                 {
-                    if (source.Pattern is bool[,] pattern)
+                    if (pattern[patternRow, patternColumn])
                     {
-                        int ph = pattern.GetLength(0);
-                        int pw = pattern.GetLength(1);
-
-                        if (pattern[((py % ph) + ph) % ph, ((px % pw) + pw) % pw])
-                        {
-                            image[px, py] = source.Foreground;
-                        }
-                        else if (source.Background is Rgba32 bg)
-                        {
-                            image[px, py] = bg;
-                        }
+                        row[px] = foreground;
                     }
-                    else
+                    else if (background is Rgba32 bg)
                     {
-                        image[px, py] = source.Foreground;
+                        row[px] = bg;
+                    }
+
+                    if (++patternColumn == pw)
+                    {
+                        patternColumn = 0;
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// True when crossing (xa, edgeA) comes before crossing (xb, edgeB): by x, and by edge index
+    /// where the x values are equal. The order is total, so the sorted row has one form.
+    /// </summary>
+    private static bool Before(double xa, int edgeA, double xb, int edgeB)
+    {
+        return xa != xb ? xa.CompareTo(xb) < 0 : edgeA < edgeB;
+    }
+
+    /// <summary>
+    /// Sorts the crossings from <paramref name="low"/> to <paramref name="high"/>. Written for
+    /// the two plain arrays: a generic sort of pairs with a comparison delegate goes through a
+    /// slow shared path on platforms that compile ahead of time.
+    /// </summary>
+    private static void SortCrossings(double[] x, int[] edge, int low, int high)
+    {
+        while (high - low > 16)
+        {
+            // Quicksort on the middle element; the smaller part first, to keep the depth low.
+            int middle = low + ((high - low) >> 1);
+            double pivotX = x[middle];
+            int pivotEdge = edge[middle];
+            int i = low;
+            int j = high;
+
+            while (i <= j)
+            {
+                while (Before(x[i], edge[i], pivotX, pivotEdge))
+                {
+                    i++;
+                }
+
+                while (Before(pivotX, pivotEdge, x[j], edge[j]))
+                {
+                    j--;
+                }
+
+                if (i <= j)
+                {
+                    (x[i], x[j]) = (x[j], x[i]);
+                    (edge[i], edge[j]) = (edge[j], edge[i]);
+                    i++;
+                    j--;
+                }
+            }
+
+            if (j - low < high - i)
+            {
+                SortCrossings(x, edge, low, j);
+                low = i;
+            }
+            else
+            {
+                SortCrossings(x, edge, i, high);
+                high = j;
+            }
+        }
+
+        for (int i = low + 1; i <= high; i++)
+        {
+            double valueX = x[i];
+            int valueEdge = edge[i];
+            int j = i - 1;
+
+            while (j >= low && Before(valueX, valueEdge, x[j], edge[j]))
+            {
+                x[j + 1] = x[j];
+                edge[j + 1] = edge[j];
+                j--;
+            }
+
+            x[j + 1] = valueX;
+            edge[j + 1] = valueEdge;
         }
     }
 }

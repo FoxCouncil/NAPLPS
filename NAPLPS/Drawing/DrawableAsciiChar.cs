@@ -375,31 +375,24 @@ public class DrawableAsciiChar : Drawable, IDrawable
 
     private Vector3 DrawPen => _penOverride ?? _command.DrawPen;
 
+    /// <summary>The character command this drawable draws. For a <see cref="TextEngine"/>.</summary>
+    public AsciiCharCommand Command => _command;
+
+    /// <summary>The pen the character starts from. For a <see cref="TextEngine"/>.</summary>
+    public Vector3 Pen => DrawPen;
+
     public void Draw(Image<Rgba32> image, NaplpsState state, Size size)
     {
-        // Vector-stroke glyphs, drawn with the integer pel plotter to match the device character
-        // generator. This is the Prodigy default (see DrawMvdiFont).
-        if (Options.UseMvdiFont)
+        // A character of a JIS kanji set has its own patterns (see JisText). No text engine holds
+        // kanji, so every engine shows the same ones.
+        if (_command.JisCode != 0)
         {
-            // ANSI X3.110 5.3.2.1: a non-spacing accent leaves no advance and is composed onto the
-            // FOLLOWING spacing char; it draws nothing on its own (the base glyph overlays it via
-            // OverlayAccentCode). See DrawMvdiFont.
-            if (_command.IsNonSpacing)
-            {
-                return;
-            }
-
-            DrawMvdiFont(image, state, size, _command.AsciiCharacter);
+            JisText.Draw(this, image, state, size);
             return;
         }
 
-        if (Options.UseBitmapFont)
-        {
-            DrawBitmapFont(image, state, size, _command.AsciiCharacter);
-            return;
-        }
-
-        DrawTrueTypeFont(image, state, size, _command.AsciiCharacter);
+        // The text engine of the render draws the character (see TextEngine).
+        (Options.TextEngine ?? TextEngine.Default).Draw(this, image, state, size);
     }
 
 
@@ -409,7 +402,7 @@ public class DrawableAsciiChar : Drawable, IDrawable
     /// underline, and then the glyph's strokes on the grid the decoder works out for the
     /// character size. All positions are whole pixels; rows are counted up from the bottom.
     /// </summary>
-    private void DrawMvdiFont(Image<Rgba32> image, NaplpsState state, Size size, char glyphChar)
+    internal void DrawMvdiFont(Image<Rgba32> image, NaplpsState state, Size size, char glyphChar)
     {
         int xRes = size.Width;
         int yRes = size.Height;
@@ -584,7 +577,7 @@ public class DrawableAsciiChar : Drawable, IDrawable
     /// Renders using VGA 8x16 bitmap font with nearest-neighbor scaling.
     /// Pixel-accurate PP3-matching output.
     /// </summary>
-    private void DrawBitmapFont(Image<Rgba32> image, NaplpsState state, Size size, char glyphChar)
+    internal void DrawBitmapFont(Image<Rgba32> image, NaplpsState state, Size size, char glyphChar)
     {
         var penPoint = ConvertNormalizedToPoint(size, DrawPen.X, DrawPen.Y);
         var (charSizeX, charSizeY) = ConvertNormalizedToScreenScale(size, state.CharSize.X, state.CharSize.Y);
@@ -698,7 +691,7 @@ public class DrawableAsciiChar : Drawable, IDrawable
     /// Renders using TrueType font (PRM5X10 or system fallback) with anti-aliased scaling.
     /// High-resolution output.
     /// </summary>
-    private void DrawTrueTypeFont(Image<Rgba32> image, NaplpsState state, Size size, char glyphChar)
+    internal void DrawTrueTypeFont(Image<Rgba32> image, NaplpsState state, Size size, char glyphChar)
     {
         // Convert the pen (normalized NAPLPS coords) to screen pixel coordinates.
         var penPoint = ConvertNormalizedToPoint(size, DrawPen.X, DrawPen.Y);

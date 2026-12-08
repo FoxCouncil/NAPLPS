@@ -53,6 +53,10 @@ public class NaplpsState
     // (parse-time expansion). Tracked per-slot so SS3/LS3 into a macro-designated G3 works.
     private readonly bool[] _gsetIsMacro = new bool[4];
 
+    // Which G-set slots hold a two-byte JIS kanji set (ESC 2/4 and final byte 4/0 or 4/2). Such a
+    // set has no table of commands: two bytes resolved through the slot are one character.
+    private readonly bool[] _gsetIsJis = new bool[4];
+
     /// <summary>
     /// True if <paramref name="opcode"/> would resolve through a G-set currently designated as
     /// the macro set (via the active single-shift, or the locked GL/GR invocation). The parser
@@ -73,6 +77,55 @@ public class NaplpsState
         }
 
         return _gsetIsMacro[(int)(inGL ? _glInvocation : _grInvocation)];
+    }
+
+    /// <summary>
+    /// True if <paramref name="opcode"/> is the first byte of a character of a two-byte JIS kanji
+    /// set: it lies in 2/1 to 7/14 (or 10/1 to 15/14) and resolves through a G-set that holds
+    /// such a set, by the active single shift or by the locked GL or GR invocation. The space
+    /// (2/0) and 7/15 are not part of a 94 by 94 set and resolve as in the primary set.
+    /// </summary>
+    public bool IsJisByte(byte opcode)
+    {
+        int code = opcode & 0x7F;
+
+        if (opcode is >= 0x80 and < 0xA0 || code < 0x21 || code > 0x7E)
+        {
+            return false;
+        }
+
+        if (PendingSingleShift.HasValue)
+        {
+            return _gsetIsJis[(int)PendingSingleShift.Value];
+        }
+
+        return _gsetIsJis[(int)(opcode < 0x80 ? _glInvocation : _grInvocation)];
+    }
+
+    /// <summary>
+    /// The JIS code (first byte the row, second byte the cell, each 0x21 to 0x7E) of the two-byte
+    /// character the decoder has just read, or 0. Set by <see cref="BeginJisCharacter"/> and read
+    /// by the AsciiCharCommand made for that character.
+    /// </summary>
+    [JsonIgnore]
+    public int ResolvedJisCode { get; private set; }
+
+    /// <summary>
+    /// Marks the next character command as a two-byte JIS character. A single shift that was
+    /// pending is used up by the character, and the character is not of the supplementary set.
+    /// </summary>
+    public void BeginJisCharacter(int jisCode)
+    {
+        PendingSingleShift = null;
+        ResolvedFromSupplementary = false;
+        ResolvedSupplementaryCode = 0;
+        ResolvedJisCode = jisCode;
+    }
+
+    /// <summary>Ends what <see cref="BeginJisCharacter"/> began.</summary>
+    public void EndJisCharacter()
+    {
+        ResolvedJisCode = 0;
     }
 
     /// <summary>
@@ -156,6 +209,7 @@ public class NaplpsState
         _glInvocation = GsetSlot.G0;
         _grInvocation = GsetSlot.G1;
         PendingSingleShift = null;
+        Array.Clear(_gsetIsJis);
 
         // C0 and C1 are fixed (not dynamically designated in NAPLPS).
         C0Set.CopyTo(InUseTable, C0);
@@ -367,6 +421,39 @@ public class NaplpsState
             return false;
         }
 
+        // ESC 2/4 F and ESC 2/4 I F: designation of a multiple-byte set (ISO 2022). The Japanese
+        // NAPLPS pages designate the JIS kanji set this way: final byte 4/0 is JIS C 6226-1978,
+        // 4/2 is JIS X 0208-1983. Without an intermediate byte the set goes into G0.
+        if (sequence[0] == 0x24)
+        {
+            GsetSlot? jisSlot = sequence.Count switch
+            {
+                2 => GsetSlot.G0,
+                3 => sequence[1] switch
+                {
+                    0x28 => GsetSlot.G0,
+                    0x29 => GsetSlot.G1,
+                    0x2A => GsetSlot.G2,
+                    0x2B => GsetSlot.G3,
+                    _ => null,
+                },
+                _ => null,
+            };
+
+            if (jisSlot.HasValue && sequence[^1] is 0x40 or 0x42)
+            {
+                // The slot takes the primary set for the codes that are not of the kanji set
+                // (the space), and the flag makes every other code the first byte of a pair.
+                _gsetIsMacro[(int)jisSlot.Value] = false;
+                _gsetIsJis[(int)jisSlot.Value] = true;
+                DesignateGset(jisSlot.Value, PrimaryCharacterSet);
+
+                return true;
+            }
+
+            return false;
+        }
+
         // Two-byte ESC I F sequences: G-set designation per §4.3 / Table 1.
         if (sequence.Count >= 2)
         {
@@ -396,6 +483,7 @@ public class NaplpsState
                 if (sequence[1] == 0x7A)
                 {
                     _gsetIsMacro[(int)slot.Value] = true;
+                    _gsetIsJis[(int)slot.Value] = false;
                     return true;
                 }
 
@@ -403,6 +491,7 @@ public class NaplpsState
                 if (newSet != null)
                 {
                     _gsetIsMacro[(int)slot.Value] = false;
+                    _gsetIsJis[(int)slot.Value] = false;
                     DesignateGset(slot.Value, newSet);
                 }
                 return true;
@@ -811,11 +900,242 @@ public class NaplpsState
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "NCR[] round-trips through NCRArrayJsonConverter; generated NCR metadata is never executed.")]
     public static NaplpsState FromJson(string json) => JsonSerializer.Deserialize(json, s_typeInfo) ?? new();
 
+    /// <summary>
+    /// A deep copy of the state, with the content that a round trip through JSON gives: every
+    /// serialized property is copied, and nothing else. The members marked JsonIgnore and the
+    /// private G-set fields start from their defaults in the copy, as they did when the copy was
+    /// made by <see cref="ToJson"/> and <see cref="FromJson"/>.
+    ///
+    /// The copy is made directly because the decoder takes one for each command. The round trip
+    /// through JSON text took 50 microseconds on a desktop and far longer on a tablet, which was
+    /// most of the time to open a file. <see cref="CloneThroughJson"/> is the reference: a new
+    /// serialized property must be added to this method, and a test compares the two.
+    /// </summary>
     public NaplpsState Clone()
+    {
+        var copy = new NaplpsState
+        {
+            PendingSingleShift = PendingSingleShift,
+            SystemType = SystemType,
+            ColorCapacity = ColorCapacity,
+            InUseTable = CopyInUseTable(InUseTable),
+            InLockingManner = InLockingManner,
+            Dimensionality = Dimensionality,
+            MultiByteValue = MultiByteValue,
+            SingleByteValue = SingleByteValue,
+            LogicalPel = LogicalPel,
+            Pen = Pen,
+            Field = Field,
+            Texture = Texture,
+            TextRotation = TextRotation,
+            TextPath = TextPath,
+            TextSpacing = TextSpacing,
+            TextInterrowSpacing = TextInterrowSpacing,
+            TextMoveAttributes = TextMoveAttributes,
+            TextCursorStyle = TextCursorStyle,
+            CharSize = CharSize,
+            IsReverseVideo = IsReverseVideo,
+            IsUnderline = IsUnderline,
+            TextSizeMode = TextSizeMode,
+            IsScrollMode = IsScrollMode,
+            ScrollEventOccurred = ScrollEventOccurred,
+            AutoWrapJustOccurred = AutoWrapJustOccurred,
+            IsWordWrapMode = IsWordWrapMode,
+            IsBlinkMode = IsBlinkMode,
+            IsProtectMode = IsProtectMode,
+            MacroBeingDefined = MacroBeingDefined,
+            MacroDefType = MacroDefType,
+            DrcsStartCode = DrcsStartCode,
+            TextureMaskA = CopyGrid(TextureMaskA),
+            TextureMaskB = CopyGrid(TextureMaskB),
+            TextureMaskC = CopyGrid(TextureMaskC),
+            TextureMaskD = CopyGrid(TextureMaskD),
+            TextureBeingDefined = TextureBeingDefined,
+            ColorMode = ColorMode,
+            ColorMapForeground = ColorMapForeground,
+            ColorMapBackground = ColorMapBackground,
+            IsTransparent = IsTransparent,
+            Foreground = Foreground,
+            Background = Background,
+        };
+
+        if (Macros == null)
+        {
+            copy.Macros = null!;
+        }
+        else
+        {
+            var macros = new Dictionary<char, byte[]>(Macros.Count);
+
+            foreach (var (name, bytes) in Macros)
+            {
+                macros.Add(name, bytes == null ? null! : (byte[])bytes.Clone());
+            }
+
+            copy.Macros = macros;
+        }
+
+        copy.MacroBuffer = MacroBuffer == null ? null! : new List<byte>(MacroBuffer);
+
+        if (DrcsCharacters == null)
+        {
+            copy.DrcsCharacters = null!;
+        }
+        else
+        {
+            var characters = new Dictionary<byte, bool[,]>(DrcsCharacters.Count);
+
+            foreach (var (code, grid) in DrcsCharacters)
+            {
+                characters.Add(code, CopyGrid(grid)!);
+            }
+
+            copy.DrcsCharacters = characters;
+        }
+
+        copy.DrcsBuffer = DrcsBuffer == null ? null! : new List<byte>(DrcsBuffer);
+        copy.TextureBuffer = TextureBuffer == null ? null! : new List<byte>(TextureBuffer);
+
+        if (BlinkProcesses == null)
+        {
+            copy.BlinkProcesses = null!;
+        }
+        else
+        {
+            var processes = new List<BlinkProcess>(BlinkProcesses.Count);
+
+            foreach (var process in BlinkProcesses)
+            {
+                processes.Add(process == null ? null! : new BlinkProcess
+                {
+                    PaletteEntry = process.PaletteEntry,
+                    BlinkFromColor = process.BlinkFromColor,
+                    BlinkToColor = process.BlinkToColor,
+                    BlinkToPaletteEntry = process.BlinkToPaletteEntry,
+                    OnInterval = process.OnInterval,
+                    OffInterval = process.OffInterval,
+                    StartDelay = process.StartDelay,
+                    CycleCount = process.CycleCount,
+                    Phase = process.Phase,
+                    IsOn = process.IsOn,
+                    ElapsedTime = process.ElapsedTime,
+                    CompletedCycles = process.CompletedCycles,
+                });
+            }
+
+            copy.BlinkProcesses = processes;
+        }
+
+        if (ColorMap == null)
+        {
+            copy.ColorMap = null!;
+        }
+        else
+        {
+            var map = new Dictionary<byte, NaplpsColor>(ColorMap.Count);
+
+            foreach (var (entry, color) in ColorMap)
+            {
+                map.Add(entry, color);
+            }
+
+            copy.ColorMap = map;
+        }
+
+        if (UsedPaletteEntries == null)
+        {
+            copy.UsedPaletteEntries = null!;
+        }
+        else
+        {
+            var used = new HashSet<byte>(UsedPaletteEntries.Count);
+
+            foreach (byte entry in UsedPaletteEntries)
+            {
+                used.Add(entry);
+            }
+
+            copy.UsedPaletteEntries = used;
+        }
+
+        return copy;
+    }
+
+    /// <summary>
+    /// The copy as it was made before: the state written as JSON text and read again. Slow.
+    /// It is the reference that <see cref="Clone"/> must agree with.
+    /// </summary>
+    public NaplpsState CloneThroughJson()
     {
         var json = ToJson();
 
         return FromJson(json);
+    }
+
+    /// <summary>
+    /// The in-use table as <see cref="Helpers.NCRArrayJsonConverter"/> writes and reads it: each
+    /// of the four areas is named by the character set it holds, and the copy gets that set.
+    /// An area that holds no known set cannot be copied, as before.
+    /// </summary>
+    private static NCR[] CopyInUseTable(NCR[] table)
+    {
+        if (table == null)
+        {
+            return null!;
+        }
+
+        var copy = new NCR[256];
+
+        // The candidate sets of each area, in the order the JSON converter tries them.
+        AreaSet(table, C0, C0Set).CopyTo(copy, C0);
+        AreaSet(table, GLeft, PrimaryCharacterSet, SupplementaryCharacterSet, GeneralPDISet, TelidonPDISet, MosaicSet).CopyTo(copy, GLeft);
+        AreaSet(table, C1, C1Set).CopyTo(copy, C1);
+        AreaSet(table, GRight, GeneralPDISet, TelidonPDISet, MosaicSet, PrimaryCharacterSet, SupplementaryCharacterSet).CopyTo(copy, GRight);
+
+        return copy;
+    }
+
+    private static NCR[] AreaSet(NCR[] table, int offset, params ReadOnlySpan<NCR[]> candidates)
+    {
+        foreach (var set in candidates)
+        {
+            bool matches = true;
+
+            for (int i = 0; i < set.Length; i++)
+            {
+                if (!ReferenceEquals(table[offset + i], set[i]))
+                {
+                    matches = false;
+                    break;
+                }
+            }
+
+            if (matches)
+            {
+                return set;
+            }
+        }
+
+        throw new JsonException("Unknown NCR set 'Unknown'");
+    }
+
+    /// <summary>A copy of a grid as <see cref="Helpers.BoolGridJsonConverter"/> reads it back.</summary>
+    private static bool[,]? CopyGrid(bool[,]? grid)
+    {
+        if (grid == null)
+        {
+            return null;
+        }
+
+        int height = grid.GetLength(0);
+
+        // A grid with no rows is read back with no columns.
+        if (height == 0)
+        {
+            return new bool[0, 0];
+        }
+
+        return (bool[,])grid.Clone();
     }
 
     // This is the "viewer" property that will show in the PropertyGrid.

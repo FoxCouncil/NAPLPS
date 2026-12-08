@@ -1,71 +1,71 @@
-1.nap;1090
-Ads From Preview Disks/BY00A10M.LDR_478;2227
+1.nap;755
+Ads From Preview Disks/BY00A10M.LDR_478;1500
 Ads From Preview Disks/BY00A10N.LDR_484;1371
-Ads From Preview Disks/BY00A10Q.LDR_490;2242
+Ads From Preview Disks/BY00A10Q.LDR_490;1515
 Ads From Preview Disks/BY00A10R.LDR_496;1419
 Ads From Preview Disks/NEC-computers-ad.nap;0
-Ads From Preview Disks/air-france-ad.nap;338
+Ads From Preview Disks/air-france-ad.nap;0
 Ads From Preview Disks/american-red-cross-ad.nap;0
-Ads From Preview Disks/business-news-ad.nap;396
+Ads From Preview Disks/business-news-ad.nap;0
 Ads From Preview Disks/car-buyer-ad.nap;0
-Ads From Preview Disks/disney-ad.nap;92
-Ads From Preview Disks/disney-store-ad.nap;92
-Ads From Preview Disks/dreyfus-ad.nap;20
-Ads From Preview Disks/eaasy-sabre-ad.nap;427
+Ads From Preview Disks/disney-ad.nap;0
+Ads From Preview Disks/disney-store-ad.nap;0
+Ads From Preview Disks/dreyfus-ad.nap;12
+Ads From Preview Disks/eaasy-sabre-ad.nap;9
 Ads From Preview Disks/electronic-tonic-ad.nap;205
 Ads From Preview Disks/encyclopaedia-brittanica-ad.nap;0
 Ads From Preview Disks/film-reviews-ad.nap;56
 Ads From Preview Disks/florsheim-ad.nap;0
 Ads From Preview Disks/ford-ad.nap;1
-Ads From Preview Disks/fuji-camera-ad.nap;173
+Ads From Preview Disks/fuji-camera-ad.nap;1
 Ads From Preview Disks/health-news-ad.nap;13
-Ads From Preview Disks/heloise-ad.nap;126
-Ads From Preview Disks/levis-ad.nap;179
-Ads From Preview Disks/madmaze-ad.nap;522
+Ads From Preview Disks/heloise-ad.nap;24
+Ads From Preview Disks/levis-ad.nap;94
+Ads From Preview Disks/madmaze-ad.nap;333
 Ads From Preview Disks/mariani-restaurant-critic-ad.nap;2
 Ads From Preview Disks/neiman-marcus-ad.nap;146
-Ads From Preview Disks/norwegian-cruise-lines-ad.nap;258
-Ads From Preview Disks/nova-time-machine-ad.nap;105
+Ads From Preview Disks/norwegian-cruise-lines-ad.nap;1
+Ads From Preview Disks/nova-time-machine-ad.nap;47
 Ads From Preview Disks/panasonic-ad.nap;0
-Ads From Preview Disks/peace-corps-ad.nap;210
+Ads From Preview Disks/peace-corps-ad.nap;2
 Ads From Preview Disks/polaroid-ad.nap;1
 Ads From Preview Disks/print-shop-broderbund-ad.nap;0
-Ads From Preview Disks/punchline-ad.nap;29
+Ads From Preview Disks/punchline-ad.nap;8
 Ads From Preview Disks/redcross-ad.nap;0
 Ads From Preview Disks/restaurant-critic-ad.nap;2
 Ads From Preview Disks/right-start-ad.nap;11
-Ads From Preview Disks/robert-bruss-ad.nap;99
-Ads From Preview Disks/robert-bruss-tips-ad.nap;99
+Ads From Preview Disks/robert-bruss-ad.nap;0
+Ads From Preview Disks/robert-bruss-tips-ad.nap;0
 Ads From Preview Disks/rockmusic-ad.nap;20
 Ads From Preview Disks/rubbermaid-ad.nap;0
-Ads From Preview Disks/science-news-ad.nap;250
-Ads From Preview Disks/sears-ad.nap;198
+Ads From Preview Disks/science-news-ad.nap;37
+Ads From Preview Disks/sears-ad.nap;10
 Ads From Preview Disks/showtime-quiz-ad.nap;955
 Ads From Preview Disks/sony-ad.nap;0
 Ads From Preview Disks/stephen-birnbaum-ad.nap;60
-Ads From Preview Disks/sunbeam-heating-pad.nap;1104
+Ads From Preview Disks/sunbeam-heating-pad.nap;1067
 Ads From Preview Disks/technics-ad.nap;0
 Ads From Preview Disks/trivia-contest-ad.nap;16
-Ads From Preview Disks/weather-ad.nap;144
-Ads From Preview Disks/whats-so-funny-ad.nap;122
-Anthony Wetzel/AUDI1.nap;1969
-Anthony Wetzel/AUDI2.nap;996
-Anthony Wetzel/AUDI3.nap;57
-Anthony Wetzel/AUDI4.nap;1524
-Anthony Wetzel/AUDI5.nap;1357
+Ads From Preview Disks/weather-ad.nap;37
+Ads From Preview Disks/whats-so-funny-ad.nap;35
+Anthony Wetzel/AUDI1.nap;751
+Anthony Wetzel/AUDI2.nap;303
+Anthony Wetzel/AUDI3.nap;2
+Anthony Wetzel/AUDI4.nap;182
+Anthony Wetzel/AUDI5.nap;456
 Anthony Wetzel/BLACK.nap;0
-Anthony Wetzel/CAREER1.nap;40
+Anthony Wetzel/CAREER1.nap;6
 Anthony Wetzel/CAREER2.nap;0
 Anthony Wetzel/CMAIL.nap;0
-Anthony Wetzel/COKE1.nap;145
-Anthony Wetzel/COKE2.nap;1747
-Anthony Wetzel/COKE3.nap;117
-Anthony Wetzel/COKE4.nap;416
-Anthony Wetzel/COKE5.nap;122
-Anthony Wetzel/COKE6.nap;2626
-Anthony Wetzel/COKE7.nap;2366
-Anthony Wetzel/COKE8.nap;401
-Anthony Wetzel/EARTH05.nap;289
+Anthony Wetzel/COKE1.nap;111
+Anthony Wetzel/COKE2.nap;95
+Anthony Wetzel/COKE3.nap;40
+Anthony Wetzel/COKE4.nap;294
+Anthony Wetzel/COKE5.nap;36
+Anthony Wetzel/COKE6.nap;87
+Anthony Wetzel/COKE7.nap;634
+Anthony Wetzel/COKE8.nap;106
+Anthony Wetzel/EARTH05.nap;129
 Anthony Wetzel/FAMILY1.BAK.nap;0
 Anthony Wetzel/FAMILY1.nap;0
 Anthony Wetzel/FAMILY1A.nap;0
@@ -74,202 +74,207 @@ Anthony Wetzel/FAMILY3.nap;0
 Anthony Wetzel/FAMILY4.nap;0
 Anthony Wetzel/FINCNTR1.BAK.nap;0
 Anthony Wetzel/FINCNTR1.nap;0
-Anthony Wetzel/HAYES1.nap;62
-Anthony Wetzel/HAYES2.nap;197
-Anthony Wetzel/IBM10.nap;977
-Anthony Wetzel/IBM11.nap;447
-Anthony Wetzel/IBM12.nap;110
+Anthony Wetzel/HAYES1.nap;0
+Anthony Wetzel/HAYES2.nap;3
+Anthony Wetzel/IBM10.nap;2
+Anthony Wetzel/IBM11.nap;441
+Anthony Wetzel/IBM12.nap;19
 Anthony Wetzel/IBM13.nap;0
-Anthony Wetzel/IBM14.nap;87
-Anthony Wetzel/IBM15.nap;3021
+Anthony Wetzel/IBM14.nap;11
+Anthony Wetzel/IBM15.nap;21
 Anthony Wetzel/IBM16.nap;0
-Anthony Wetzel/IBM17.nap;2317
-Anthony Wetzel/IBM18.nap;1999
-Anthony Wetzel/IBM19.nap;571
-Anthony Wetzel/IBM20.nap;2317
-Anthony Wetzel/IBM21.nap;856
-Anthony Wetzel/IBM22.nap;2318
-Anthony Wetzel/IBM23.nap;459
-Anthony Wetzel/IBM3.nap;618
-Anthony Wetzel/IBM4.nap;16
-Anthony Wetzel/IBM5.nap;757
-Anthony Wetzel/IBM6.nap;162
-Anthony Wetzel/IBM7.nap;16
-Anthony Wetzel/IBM8.nap;3600
-Anthony Wetzel/IBM9.nap;28
-Anthony Wetzel/LEADER.AD.nap;2192
-Anthony Wetzel/MERRILL1.nap;78
+Anthony Wetzel/IBM17.nap;7
+Anthony Wetzel/IBM18.nap;27
+Anthony Wetzel/IBM19.nap;88
+Anthony Wetzel/IBM20.nap;7
+Anthony Wetzel/IBM21.nap;20
+Anthony Wetzel/IBM22.nap;1971
+Anthony Wetzel/IBM23.nap;10
+Anthony Wetzel/IBM3.nap;86
+Anthony Wetzel/IBM4.nap;5
+Anthony Wetzel/IBM5.nap;92
+Anthony Wetzel/IBM6.nap;42
+Anthony Wetzel/IBM7.nap;5
+Anthony Wetzel/IBM8.nap;39
+Anthony Wetzel/IBM9.nap;7
+Anthony Wetzel/LEADER.AD.nap;1287
+Anthony Wetzel/MERRILL1.nap;0
 Anthony Wetzel/MERRILL2.nap;0
-Anthony Wetzel/MIATA1.nap;633
-Anthony Wetzel/MIATA10.nap;2501
+Anthony Wetzel/MIATA1.nap;97
+Anthony Wetzel/MIATA10.nap;66
 Anthony Wetzel/MIATA11.nap;38
-Anthony Wetzel/MIATA2.nap;761
-Anthony Wetzel/MIATA3.nap;628
+Anthony Wetzel/MIATA2.nap;588
+Anthony Wetzel/MIATA3.nap;522
 Anthony Wetzel/MIATA4.nap;25
 Anthony Wetzel/MIATA5.nap;30
-Anthony Wetzel/MIATA6.nap;486
-Anthony Wetzel/MIATA7.nap;453
+Anthony Wetzel/MIATA6.nap;73
+Anthony Wetzel/MIATA7.nap;59
 Anthony Wetzel/MIATA8.nap;25
-Anthony Wetzel/MIATA9.nap;375
+Anthony Wetzel/MIATA9.nap;343
 Anthony Wetzel/NEWBAR.nap;0
-Anthony Wetzel/OLDS1.nap;623
+Anthony Wetzel/OLDS1.nap;4
 Anthony Wetzel/OLDS2.nap;0
-Anthony Wetzel/OLDS3.nap;1411
+Anthony Wetzel/OLDS3.nap;184
 Anthony Wetzel/OLDS4.nap;0
-Anthony Wetzel/SHARP1.nap;757
-Anthony Wetzel/SHARP2.nap;402
+Anthony Wetzel/SHARP1.nap;2
+Anthony Wetzel/SHARP2.nap;15
 Anthony Wetzel/SHARP3.nap;3227
 Anthony Wetzel/SNOOP1.nap;48
 Anthony Wetzel/SNOOP2.nap;0
 Anthony Wetzel/SNOOP3.nap;0
-Anthony Wetzel/SNOOP4.nap;889
+Anthony Wetzel/SNOOP4.nap;89
 Anthony Wetzel/TAX1.nap;1884
 Anthony Wetzel/TAX2.nap;6
-Anthony Wetzel/TAX3.nap;343
-Anthony Wetzel/UNITED1.nap;870
+Anthony Wetzel/TAX3.nap;283
+Anthony Wetzel/UNITED1.nap;61
 Anthony Wetzel/UNITED2.nap;9
 Anthony Wetzel/UNITED3.nap;0
 Anthony Wetzel/UNITED4.nap;0
-Anthony Wetzel/UNITED5.nap;119
-Anthony Wetzel/UNITED6.nap;106
+Anthony Wetzel/UNITED5.nap;44
+Anthony Wetzel/UNITED6.nap;8
 Anthony Wetzel/UNITEHDR.nap;5
 Anthony Wetzel/ZENITH1.nap;0
 Anthony Wetzel/ZENITH2.nap;406
 Anthony Wetzel/ZENITH3.nap;52
 COLORBAR.NAP;0
-Cyd Gorman 1/1.nap;1090
-Cyd Gorman 1/10.nap;516
-Cyd Gorman 1/11.nap;1484
-Cyd Gorman 1/12.nap;1194
-Cyd Gorman 1/13.nap;1090
-Cyd Gorman 1/14.nap;683
-Cyd Gorman 1/15.nap;1523
-Cyd Gorman 1/16.nap;1893
-Cyd Gorman 1/17.nap;578
-Cyd Gorman 1/18.nap;974
-Cyd Gorman 1/19.nap;2814
-Cyd Gorman 1/2.nap;752
-Cyd Gorman 1/20.nap;4928
+Cyd Gorman 1/1.nap;755
+Cyd Gorman 1/10.nap;264
+Cyd Gorman 1/11.nap;1038
+Cyd Gorman 1/12.nap;896
+Cyd Gorman 1/13.nap;755
+Cyd Gorman 1/14.nap;37
+Cyd Gorman 1/15.nap;132
+Cyd Gorman 1/16.nap;68
+Cyd Gorman 1/17.nap;47
+Cyd Gorman 1/18.nap;55
+Cyd Gorman 1/19.nap;44
+Cyd Gorman 1/2.nap;94
+Cyd Gorman 1/20.nap;154
 Cyd Gorman 1/3.nap;1320
 Cyd Gorman 1/4.nap;16
-Cyd Gorman 1/5.nap;545
-Cyd Gorman 1/6.nap;455
-Cyd Gorman 1/7.nap;2635
-Cyd Gorman 1/8.nap;1632
+Cyd Gorman 1/5.nap;293
+Cyd Gorman 1/6.nap;203
+Cyd Gorman 1/7.nap;2404
+Cyd Gorman 1/8.nap;1401
 Cyd Gorman 1/9.nap;0
-Cyd Gorman 1/COMPUTE2.nap;572
-Cyd Gorman 1/FREDDIE2.nap;4544
-Cyd Gorman 2/1.nap;64
-Cyd Gorman 2/2.nap;752
-Cyd Gorman 2/3.nap;377
-Cyd Gorman 2/4.nap;53
-Cyd Gorman 2/5.nap;1179
-Cyd Gorman 2/6.nap;272
-Cyd Gorman 2/7.nap;1340
-Cyd Gorman 2/8.nap;1045
-Cyd Gorman 2/9.nap;2093
-Cyd Gorman 2/PREVIEW.GE.nap;1749
+Cyd Gorman 1/COMPUTE2.nap;48
+Cyd Gorman 1/FREDDIE2.nap;3062
+Cyd Gorman 2/1.nap;0
+Cyd Gorman 2/2.nap;94
+Cyd Gorman 2/3.nap;28
+Cyd Gorman 2/4.nap;6
+Cyd Gorman 2/5.nap;39
+Cyd Gorman 2/6.nap;219
+Cyd Gorman 2/7.nap;305
+Cyd Gorman 2/8.nap;262
+Cyd Gorman 2/9.nap;635
+Cyd Gorman 2/PREVIEW.GE.nap;16
 MM01.NAP;311
 MM02.NAP;2372
-Screens From Preview Disks/CLOUDY.NAP;204
-Screens From Preview Disks/CONSUM~4.NAP;484
+Screens From Preview Disks/CLOUDY.NAP;0
+Screens From Preview Disks/CONSUM~4.NAP;53
 Screens From Preview Disks/GO00A000.NAP;0
-Screens From Preview Disks/SUNNY.NAP;105
+Screens From Preview Disks/SUNNY.NAP;0
 Screens From Preview Disks/academic-american-encyclopedia-body.nap;0
 Screens From Preview Disks/academic-american-encyclopedia-frame.nap;2
-Screens From Preview Disks/accuweather-weather.nap;1109
-Screens From Preview Disks/aetna-full.nap;325
+Screens From Preview Disks/accuweather-weather.nap;536
+Screens From Preview Disks/aetna-full.nap;77
 Screens From Preview Disks/bantam-doubleday-dell-full.nap;0
-Screens From Preview Disks/baseball-frame.nap;288
+Screens From Preview Disks/baseball-frame.nap;0
 Screens From Preview Disks/business-news-frame.nap;0
-Screens From Preview Disks/carmen-sandiego-frame.nap;4517
+Screens From Preview Disks/carmen-sandiego-frame.nap;766
 Screens From Preview Disks/ceo-menu.nap;391
 Screens From Preview Disks/ceo.nap;76
-Screens From Preview Disks/childcraft.nap;639
+Screens From Preview Disks/childcraft.nap;16
 Screens From Preview Disks/close-up-frame.nap;0
 Screens From Preview Disks/clubs.nap;1
 Screens From Preview Disks/consumer-reports-auto.nap;3
-Screens From Preview Disks/consumer-reports-frame.nap;229
+Screens From Preview Disks/consumer-reports-frame.nap;21
 Screens From Preview Disks/consumer-reports-full.nap;3
-Screens From Preview Disks/dallas-guide.nap;537
+Screens From Preview Disks/dallas-guide.nap;157
 Screens From Preview Disks/dick-schapp-frame.nap;0
 Screens From Preview Disks/dow-jones-frame.nap;0
-Screens From Preview Disks/dreyfus.nap;146
+Screens From Preview Disks/dreyfus.nap;44
 Screens From Preview Disks/eaasy-saber.nap;0
 Screens From Preview Disks/eaasy-sabre-fare-quote-frame.nap;0
 Screens From Preview Disks/eaasy-sabre-flight-list-frame.nap;0
-Screens From Preview Disks/eaasy-sabre-menu.nap;112
+Screens From Preview Disks/eaasy-sabre-menu.nap;9
 Screens From Preview Disks/economic-indicators-frame.nap;1667
-Screens From Preview Disks/election-special.nap;374
-Screens From Preview Disks/fun-house-frame.nap;385
-Screens From Preview Disks/funhouse-frame.nap;385
-Screens From Preview Disks/games.nap;1600
+Screens From Preview Disks/election-special.nap;311
+Screens From Preview Disks/fun-house-frame.nap;257
+Screens From Preview Disks/funhouse-frame.nap;257
+Screens From Preview Disks/games.nap;1178
 Screens From Preview Disks/gene-siskel-frame.nap;5
-Screens From Preview Disks/grocers-online.nap;419
+Screens From Preview Disks/grocers-online.nap;155
 Screens From Preview Disks/headline-news-frame.nap;0
 Screens From Preview Disks/home-teams-frame.nap;0
-Screens From Preview Disks/homelife.nap;422
-Screens From Preview Disks/honolulu-weather-frame.nap;82
+Screens From Preview Disks/homelife.nap;0
+Screens From Preview Disks/honolulu-weather-frame.nap;0
 Screens From Preview Disks/industry-news-frame.nap;0
-Screens From Preview Disks/jane-fonda-fitness-frame.nap;1461
-Screens From Preview Disks/jcpenny-vcr.nap;1733
+Screens From Preview Disks/jane-fonda-fitness-frame.nap;37
+Screens From Preview Disks/jcpenny-vcr.nap;1
 Screens From Preview Disks/jeane-dixon-horoscope-frame.nap;18
-Screens From Preview Disks/jeane-dixons-horoscope.nap;103
+Screens From Preview Disks/jeane-dixons-horoscope.nap;0
 Screens From Preview Disks/madmaze.nap;262
 Screens From Preview Disks/message-center-frame.nap;932
 Screens From Preview Disks/message-center.nap;932
 Screens From Preview Disks/money-talk-frame.nap;0
 Screens From Preview Disks/movie-news-frame.nap;0
 Screens From Preview Disks/movie-search-frame.nap;91
-Screens From Preview Disks/music-review-frame.nap;73
-Screens From Preview Disks/national-geographic-destination-alaska-body.nap;444
-Screens From Preview Disks/neiman-marcus-full.nap;27
+Screens From Preview Disks/music-review-frame.nap;0
+Screens From Preview Disks/national-geographic-destination-alaska-body.nap;171
+Screens From Preview Disks/neiman-marcus-full.nap;9
 Screens From Preview Disks/new-on-video.nap;53
-Screens From Preview Disks/new-york-forecast.nap;82
-Screens From Preview Disks/nova-frame.nap;2188
-Screens From Preview Disks/paul-frederick.nap;430
-Screens From Preview Disks/pc-flowers-body.nap;449
+Screens From Preview Disks/new-york-forecast.nap;0
+Screens From Preview Disks/nova-frame.nap;1062
+Screens From Preview Disks/paul-frederick.nap;40
+Screens From Preview Disks/pc-flowers-body.nap;15
 Screens From Preview Disks/pc-flowers-content.nap;0
 Screens From Preview Disks/pc-flowers-header.nap;30
 Screens From Preview Disks/personal-control-financial-network.nap;0
 Screens From Preview Disks/personal-quote-track-frame.nap;0
-Screens From Preview Disks/place-settings.nap;2724
-Screens From Preview Disks/quest-hotels.nap;1833
+Screens From Preview Disks/place-settings.nap;442
+Screens From Preview Disks/quest-hotels.nap;781
 Screens From Preview Disks/read-a-message-frame.nap;334
 Screens From Preview Disks/robert-novak-frame.nap;26
 Screens From Preview Disks/sam-goody-body.nap;0
 Screens From Preview Disks/sam-goody-header.nap;440
-Screens From Preview Disks/sam-goody-left.nap;287
-Screens From Preview Disks/sears-body.nap;547
+Screens From Preview Disks/sam-goody-left.nap;0
+Screens From Preview Disks/sears-body.nap;319
 Screens From Preview Disks/sears-frame.nap;0
-Screens From Preview Disks/sears-header.nap;31
-Screens From Preview Disks/sheraton-hawaii-full.nap;1043
-Screens From Preview Disks/smart-kids-quiz-frame.nap;2176
-Screens From Preview Disks/smartkids.nap;136
+Screens From Preview Disks/sears-header.nap;9
+Screens From Preview Disks/sheraton-hawaii-full.nap;969
+Screens From Preview Disks/smart-kids-quiz-frame.nap;6
+Screens From Preview Disks/smartkids.nap;12
 Screens From Preview Disks/soaps-update.nap;1187
 Screens From Preview Disks/sophisticated-legs.nap;5
 Screens From Preview Disks/sports-games-frame.nap;0
 Screens From Preview Disks/sports-news-frame.nap;0
-Screens From Preview Disks/sports-saver-holabird-full.nap;512
+Screens From Preview Disks/sports-saver-holabird-full.nap;196
 Screens From Preview Disks/sports-scores-frame.nap;0
 Screens From Preview Disks/sports-stats-frame.nap;0
-Screens From Preview Disks/stephen-birnbaum-travel-column.nap;257
-Screens From Preview Disks/storytellers-library.nap;1615
-Screens From Preview Disks/sunbeam-heating-pad.nap;1104
+Screens From Preview Disks/stephen-birnbaum-travel-column.nap;174
+Screens From Preview Disks/storytellers-library.nap;831
+Screens From Preview Disks/sunbeam-heating-pad.nap;1067
 Screens From Preview Disks/sylvia-porter-2.nap;120
-Screens From Preview Disks/sylvia-porter-financial-column-frame.nap;44
+Screens From Preview Disks/sylvia-porter-financial-column-frame.nap;9
 Screens From Preview Disks/technics-full.nap;0
-Screens From Preview Disks/the-eureka-project.nap;187
+Screens From Preview Disks/the-eureka-project.nap;34
 Screens From Preview Disks/theclub-frame.nap;28
 Screens From Preview Disks/todays-trivia-quiz.nap;0
 Screens From Preview Disks/travel-club.nap;108
-Screens From Preview Disks/travel-focus.nap;1331
-Screens From Preview Disks/travelog-news-frame.nap;112
-Screens From Preview Disks/weather-map.nap;1273
-Screens From Preview Disks/weekly-reader-frame.nap;655
-Screens From Preview Disks/wgbh-victory-garden-frame.nap;67
-Screens From Preview Disks/wolf-camera.nap;669
+Screens From Preview Disks/travel-focus.nap;1302
+Screens From Preview Disks/travelog-news-frame.nap;15
+Screens From Preview Disks/weather-map.nap;761
+Screens From Preview Disks/weekly-reader-frame.nap;4
+Screens From Preview Disks/wgbh-victory-garden-frame.nap;36
+Screens From Preview Disks/wolf-camera.nap;624
 Tests/char_grid.nap;0
+Tests/prodigy_arcs_circles.nap;0
+Tests/prodigy_arcs_filled.nap;156
+Tests/prodigy_arcs_highlight.nap;60
+Tests/prodigy_arcs_parts.nap;0
+Tests/prodigy_pen_signs.nap;200
 Tests/prodigy_text_characters.nap;25
 Tests/prodigy_text_heights.nap;0
 Tests/prodigy_text_large.nap;0

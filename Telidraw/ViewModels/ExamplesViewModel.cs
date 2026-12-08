@@ -7,29 +7,50 @@ using Telidraw.Services;
 namespace Telidraw.ViewModels;
 
 /// <summary>
-/// Drives the Open Example dialog: lists the example corpus and lets the user pick a
-/// .nap to load. The list comes from the app bundle when the host ships the corpus on
-/// disk (<see cref="Shell.BundledExamplesDirectory"/>, iOS), otherwise from the site's
-/// manifest (examples.json, written by the Pages build next to the WASM bundle), which
+/// One row of the example tree: a folder with the rows under it, or an example file.
+/// </summary>
+public partial class ExampleNode(string name, string? relativePath) : ObservableObject
+{
+    /// <summary>The folder's or the file's own name, without the folders above it.</summary>
+    public string Name { get; } = name;
+
+    /// <summary>The site-relative path of an example file ("Examples/blinky.nap"). Null for a folder.</summary>
+    public string? RelativePath { get; } = relativePath;
+
+    public bool IsFolder => RelativePath is null;
+
+    /// <summary>The rows under a folder: its folders first, then its files.</summary>
+    public ObservableCollection<ExampleNode> Children { get; } = [];
+
+    /// <summary>A folder starts closed.</summary>
+    [ObservableProperty]
+    private bool isExpanded;
+
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// Drives the Open Example dialog: shows the example corpus as a tree of folders and files and
+/// lets the user pick a .nap to load. The list comes from the app bundle when the host ships
+/// the corpus on disk (<see cref="Shell.BundledExamplesDirectory"/>, iOS), otherwise from the
+/// site's manifest (examples.json, written by the Pages build next to the WASM bundle), which
 /// resolves against <see cref="Shell.BaseUri"/>, which only the browser head sets.
 /// </summary>
 public partial class ExamplesViewModel : ObservableObject
 {
-    /// <summary>An entry in the manifest: display name plus the site-relative path.</summary>
-    public sealed record ExampleEntry(string Name, string RelativePath)
-    {
-        public override string ToString() => Name;
-    }
-
-    public ObservableCollection<ExampleEntry> Examples { get; } = [];
+    /// <summary>The top of the tree: the corpus's folders, closed, then the files that lie in no folder.</summary>
+    public ObservableCollection<ExampleNode> Roots { get; } = [];
 
     [ObservableProperty]
-    private ExampleEntry? selectedExample;
+    private ExampleNode? selectedNode;
 
     [ObservableProperty]
     private string status = "Loading example list…";
 
     public bool IsCommitted { get; private set; }
+
+    /// <summary>The site-relative path of the chosen example, or null when a folder or nothing is selected.</summary>
+    public string? SelectedPath => SelectedNode?.RelativePath;
 
     /// <summary>Raised when the dialog should close; the hosting view routes it to its shell.</summary>
     public event Action? RequestClose;
@@ -37,8 +58,15 @@ public partial class ExamplesViewModel : ObservableObject
     [RelayCommand]
     private void Open()
     {
-        if (SelectedExample == null)
+        if (SelectedNode == null)
         {
+            return;
+        }
+
+        // Open on a folder opens or closes the folder; only a file ends the dialog.
+        if (SelectedNode.IsFolder)
+        {
+            SelectedNode.IsExpanded = !SelectedNode.IsExpanded;
             return;
         }
 
@@ -106,18 +134,81 @@ public partial class ExamplesViewModel : ObservableObject
         }
     }
 
-    private void Fill(IEnumerable<string> paths)
+    /// <summary>Shows the examples at these repo-relative paths ("Examples/dir/file.nap") as a tree.</summary>
+    public void Fill(IEnumerable<string> paths)
     {
-        Examples.Clear();
+        var list = paths.ToList();
+
+        SelectedNode = null;
+        Roots.Clear();
+
+        foreach (var node in BuildTree(list))
+        {
+            Roots.Add(node);
+        }
+
+        Status = $"{list.Count} examples from the repository corpus.";
+    }
+
+    /// <summary>
+    /// Turns repo-relative paths into a tree. At every level the folders come first and the
+    /// files after them; within each group the order of the paths is kept. Every folder is
+    /// closed. The shared "Examples/" prefix is not a level of its own.
+    /// </summary>
+    public static IReadOnlyList<ExampleNode> BuildTree(IEnumerable<string> paths)
+    {
+        var root = new ExampleNode(string.Empty, null);
+        var folders = new Dictionary<string, ExampleNode>(StringComparer.Ordinal) { [string.Empty] = root };
 
         foreach (var path in paths)
         {
-            // Entries are repo-relative ("Examples/blinky.nap"); display them without the
-            // shared prefix.
-            var name = path.StartsWith("Examples/", StringComparison.OrdinalIgnoreCase) ? path["Examples/".Length..] : path;
-            Examples.Add(new ExampleEntry(name, path));
+            var shown = path.StartsWith("Examples/", StringComparison.OrdinalIgnoreCase) ? path["Examples/".Length..] : path;
+            var parts = shown.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+            if (parts.Length == 0)
+            {
+                continue;
+            }
+
+            var parent = root;
+            var key = string.Empty;
+
+            for (var i = 0; i < parts.Length - 1; i++)
+            {
+                key = key.Length == 0 ? parts[i] : key + "/" + parts[i];
+
+                if (!folders.TryGetValue(key, out var folder))
+                {
+                    folder = new ExampleNode(parts[i], null);
+                    folders[key] = folder;
+                    parent.Children.Add(folder);
+                }
+
+                parent = folder;
+            }
+
+            parent.Children.Add(new ExampleNode(parts[^1], path));
         }
 
-        Status = $"{Examples.Count} examples from the repository corpus.";
+        PutFoldersFirst(root);
+
+        return [.. root.Children];
+    }
+
+    private static void PutFoldersFirst(ExampleNode node)
+    {
+        var ordered = node.Children.Where(c => c.IsFolder).Concat(node.Children.Where(c => !c.IsFolder)).ToList();
+
+        node.Children.Clear();
+
+        foreach (var child in ordered)
+        {
+            node.Children.Add(child);
+
+            if (child.IsFolder)
+            {
+                PutFoldersFirst(child);
+            }
+        }
     }
 }

@@ -295,23 +295,57 @@ public static class Player
               this.playing = true;
               this.sync();
 
-              const tick = async () => {
+              // Playback follows a clock, not a timer for each frame. A timer for each frame adds
+              // its own overshoot and the decode time to every frame, so the picture falls behind
+              // the line rate. clockStart is the time at which frame 0 started at the present rate.
+              // It is set again when play starts, when the animation loops and when the rate changes.
+              this.clockRate = 0;
+
+              // The time at which frame i ends, on the clock.
+              const ends = i => {
+                const f = this.apng.frames[i];
+                return this.clockStart + (this.elapsed[i] + f.dn / f.dd) * 1000 / this.rate;
+              };
+
+              const tick = () => {
                 if (!this.playing) { return; }
-                const f = this.apng.frames[this.index];
-                const ms = Math.max(10, (f.dn / f.dd) * 1000 / this.rate);
+
+                const shown = Math.max(0, this.index);
+
+                if (this.clockRate !== this.rate) {
+                  // The frame on the canvas starts now.
+                  this.clockStart = performance.now() - this.elapsed[shown] * 1000 / this.rate;
+                  this.clockRate = this.rate;
+                }
 
                 this.timer = setTimeout(async () => {
                   if (!this.playing) { return; }
 
-                  if (this.index + 1 >= this.total) {
+                  const at = Math.max(0, this.index);
+
+                  if (at !== shown || this.clockRate !== this.rate) {
+                    // The frame or the rate changed while the timer ran. Start the clock again
+                    // from the frame on the canvas.
+                    this.clockRate = 0;
+                    tick();
+                    return;
+                  }
+
+                  if (at + 1 >= this.total) {
                     if (!this.loop) { this.pause(); return; }
                     await this.seek(0);
+                    this.clockRate = 0;
                   } else {
-                    await this.seek(this.index + 1);
+                    // Go to the frame that the clock shows now. Frames whose time has passed
+                    // are drawn on the way, but not shown.
+                    const now = performance.now();
+                    let target = at + 1;
+                    while (target + 1 < this.total && ends(target) <= now) { target++; }
+                    await this.seek(target);
                   }
 
                   tick();
-                }, ms);
+                }, Math.max(0, ends(shown) - performance.now()));
               };
 
               tick();

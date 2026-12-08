@@ -110,9 +110,9 @@ public class RenderPipelineDeterminismTests
     [TestMethod]
     public void ProdigyArcsArePortable()
     {
-        Check("45CDCEE66E48D5A1", 200, Arc(NaplpsCommandBuilder.OpArcOutlined, Solid, 0), NaplpsSystemType.Prodigy, "outlined solid arc");
-        Check("3EBB11CC0EE245A7", 100, Arc(NaplpsCommandBuilder.OpArcOutlined, Dotted, 0), NaplpsSystemType.Prodigy, "outlined dotted arc");
-        Check("03BA3BE542BE7FF2", 200, Arc(NaplpsCommandBuilder.OpArcFilled, Solid, 0), NaplpsSystemType.Prodigy, "filled arc");
+        Check("4F54BDE7D8A955FE", 200, Arc(NaplpsCommandBuilder.OpArcOutlined, Solid, 0), NaplpsSystemType.Prodigy, "outlined solid arc");
+        Check("3246B4C371E74674", 100, Arc(NaplpsCommandBuilder.OpArcOutlined, Dotted, 0), NaplpsSystemType.Prodigy, "outlined dotted arc");
+        Check("975DA92EF7A0E6B6", 200, Arc(NaplpsCommandBuilder.OpArcFilled, Solid, 0), NaplpsSystemType.Prodigy, "filled arc");
     }
 
     /// <summary>
@@ -128,16 +128,16 @@ public class RenderPipelineDeterminismTests
     [TestMethod]
     public void ProdigyFilledArcInteriorIsPortable()
     {
-        Check("F9A3A925F889F87D", 200, Arc(NaplpsCommandBuilder.OpArcFilled, Solid, VerticalHatch), NaplpsSystemType.Prodigy, "filled arc, texture set");
-        Check("1315581A807F0687", 200, Arc(NaplpsCommandBuilder.OpArcFilled, Solid, VerticalHatch, highlight: true), NaplpsSystemType.Prodigy, "highlighted filled arc");
+        Check("4A199ED336CCDDF4", 200, Arc(NaplpsCommandBuilder.OpArcFilled, Solid, VerticalHatch), NaplpsSystemType.Prodigy, "filled arc, texture set");
+        Check("36EA1E7733EF213F", 200, Arc(NaplpsCommandBuilder.OpArcFilled, Solid, VerticalHatch, highlight: true), NaplpsSystemType.Prodigy, "highlighted filled arc");
     }
 
     [TestMethod]
     public void ProdigyCirclesArePortable()
     {
-        Check("9BD67DBD3B8C071C", 200, Circle(NaplpsCommandBuilder.OpArcOutlined, Solid, 0), NaplpsSystemType.Prodigy, "outlined circle");
-        Check("420177A63DCEA67B", 100, Circle(NaplpsCommandBuilder.OpArcOutlined, Dotted, 0), NaplpsSystemType.Prodigy, "dotted circle");
-        Check("B7FF935D052E8CDC", 200, Circle(NaplpsCommandBuilder.OpArcFilled, Solid, VerticalHatch), NaplpsSystemType.Prodigy, "filled circle, texture set");
+        Check("07C96EED40ABE95D", 200, Circle(NaplpsCommandBuilder.OpArcOutlined, Solid, 0), NaplpsSystemType.Prodigy, "outlined circle");
+        Check("FD0BC23C000D81C9", 100, Circle(NaplpsCommandBuilder.OpArcOutlined, Dotted, 0), NaplpsSystemType.Prodigy, "dotted circle");
+        Check("4A395F477A261430", 200, Circle(NaplpsCommandBuilder.OpArcFilled, Solid, VerticalHatch), NaplpsSystemType.Prodigy, "filled circle, texture set");
     }
 
     // Deliberately no Telidon cases here: a bare Telidon stream renders nothing without colour
@@ -161,7 +161,7 @@ public class RenderPipelineDeterminismTests
 
         var (hardHash, _) = Render(stream, NaplpsSystemType.Prodigy);
 
-        Assert.AreEqual("03BA3BE542BE7FF2", hardHash, "the default render is no longer the hard-edged one");
+        Assert.AreEqual("975DA92EF7A0E6B6", hardHash, "the default render is no longer the hard-edged one");
 
         // Same stream with the option on must actually differ, or the switch is not wired up.
         var smoothFormat = NaplpsFormat.FromBytes(stream, NaplpsSystemType.Prodigy);

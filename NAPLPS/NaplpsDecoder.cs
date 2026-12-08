@@ -397,6 +397,48 @@ public sealed class NaplpsDecoder
                     continue;
                 }
 
+                // A byte resolved through a G-set that holds a two-byte JIS kanji set is the first
+                // byte of a character, and the byte after it is the second (ISO 2022). The pair is
+                // one character command: the first byte is its opcode and the second its operand,
+                // so the stream is written back as it came.
+                if (State.IsJisByte(opcode))
+                {
+                    bool hasSecond = !await source.IsEofAsync();
+                    int next = hasSecond ? source.PeekByte() : 0;
+
+                    // The second byte is of the same half of the code table as the first.
+                    if (hasSecond && (next & 0x7F) is >= 0x21 and <= 0x7E && (next & 0x80) == (opcode & 0x80))
+                    {
+                        byte second = source.ReadByte();
+                        var stateBefore = State.Clone();
+
+                        State.BeginJisCharacter(((opcode & 0x7F) << 8) | (second & 0x7F));
+
+                        var jisCharacter = new AsciiCharCommand(AsciiCharCommand.JisPlaceholder, State, opcode, new NaplpsOperands(new byte[] { second }));
+
+                        State.EndJisCharacter();
+
+                        commands.Add(new NaplpsSequence(stateBefore, jisCharacter) { IsSynthetic = opcodeInjected });
+
+                        if (!jisCharacter.IsDiscarded)
+                        {
+                            _lastCharForRepeat = jisCharacter.AsciiCharacter;
+                            _lastCharCommandForRepeat = jisCharacter;
+                        }
+                    }
+                    else
+                    {
+                        // The pair is not complete. The first byte stays in the list as a raw
+                        // command, so the stream is written back as it came.
+                        State.PendingSingleShift = null;
+                        commands.Add(new NaplpsSequence(State.Clone(), new NaplpsCommand(State, opcode, [])) { IsSynthetic = opcodeInjected });
+                    }
+
+                    State.ScrollEventOccurred = false;
+
+                    continue;
+                }
+
                 // Use ResolveByte so a pending SS2/SS3 single-shift gets consumed by this byte.
                 var commandReference = State.ResolveByte(opcode);
 

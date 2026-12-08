@@ -1,5 +1,7 @@
 // Copyright (c) 2026 FoxCouncil & Contributors - https://github.com/FoxCouncil/NAPLPS
 
+using SixLabors.ImageSharp.Advanced;
+
 namespace NAPLPS.Drawing;
 
 /// <summary>
@@ -418,43 +420,132 @@ public static class MvdiText
         int lengthX = Math.Abs(dx);
         int x = ax, y = ay;
 
-        Fill(image, x, y, penWidth, penHeight, color);
+        // The pen rectangle is filled at every step of the line (see Fill), in one colour, so the
+        // picture is the union of those rectangles. A step moves the pen by one pixel at most, so
+        // in each row the union is one run of pixels. The line collects the extent of that run
+        // for each row, and each row is filled once. A rectangle for each step wrote each pixel
+        // as many times as the pen is wide or high, which was most of the time of large text.
+        int width = image.Width;
+        int height = image.Height;
 
-        if (lengthX > dy)
+        // The pen at (x, y) covers the columns [x + columnLow, x + columnHigh] and, in the rows of
+        // the image, [height - 1 - (y + rowHigh), height - 1 - (y + rowLow)]. This is what Fill does.
+        int columnLow = Math.Min(0, penWidth);
+        int columnHigh = Math.Max(0, penWidth);
+        int rowLow = Math.Min(0, penHeight);
+        int rowHigh = Math.Max(0, penHeight);
+
+        // y only goes up along the line, so the image rows go from the last stamp to the first.
+        int rowFirst = Math.Max(0, height - 1 - (by + rowHigh));
+        int rowLast = Math.Min(height - 1, height - 1 - (ay + rowLow));
+
+        if (rowFirst > rowLast)
         {
-            int error = -(lengthX / 2);
-
-            for (int i = 0; i < lengthX; i++)
-            {
-                x += stepX;
-                error += dy;
-
-                if (error > 0)
-                {
-                    y++;
-                    error -= lengthX;
-                }
-
-                Fill(image, x, y, penWidth, penHeight, color);
-            }
+            return;
         }
-        else
+
+        int rows = rowLast - rowFirst + 1;
+        int[] extents = System.Buffers.ArrayPool<int>.Shared.Rent(rows * 2);
+
+        try
         {
-            int error = -(dy / 2);
+            // extents[i] is the first column of row i, extents[rows + i] is its last column.
+            extents.AsSpan(0, rows).Fill(int.MaxValue);
+            extents.AsSpan(rows, rows).Fill(int.MinValue);
 
-            for (int i = 0; i < dy; i++)
+            // The stamps of one run: the pen at height cy, for each x from xa to xb.
+            void Run(int xa, int xb, int cy)
             {
-                y++;
-                error += lengthX;
+                int first = Math.Min(xa, xb) + columnLow;
+                int last = Math.Max(xa, xb) + columnHigh;
+                int from = Math.Max(height - 1 - (cy + rowHigh), rowFirst);
+                int to = Math.Min(height - 1 - (cy + rowLow), rowLast);
 
-                if (error > 0)
+                for (int row = from; row <= to; row++)
+                {
+                    int i = row - rowFirst;
+
+                    if (first < extents[i])
+                    {
+                        extents[i] = first;
+                    }
+
+                    if (last > extents[rows + i])
+                    {
+                        extents[rows + i] = last;
+                    }
+                }
+            }
+
+            int runY = y;
+            int runStart = x;
+            int runEnd = x;
+
+            if (lengthX > dy)
+            {
+                int error = -(lengthX / 2);
+
+                for (int i = 0; i < lengthX; i++)
                 {
                     x += stepX;
-                    error -= dy;
-                }
+                    error += dy;
 
-                Fill(image, x, y, penWidth, penHeight, color);
+                    if (error > 0)
+                    {
+                        y++;
+                        error -= lengthX;
+                    }
+
+                    if (y != runY)
+                    {
+                        Run(runStart, runEnd, runY);
+                        runY = y;
+                        runStart = x;
+                    }
+
+                    runEnd = x;
+                }
             }
+            else
+            {
+                int error = -(dy / 2);
+
+                for (int i = 0; i < dy; i++)
+                {
+                    y++;
+                    error += lengthX;
+
+                    if (error > 0)
+                    {
+                        x += stepX;
+                        error -= dy;
+                    }
+
+                    Run(runStart, runEnd, runY);
+                    runY = y;
+                    runStart = x;
+                    runEnd = x;
+                }
+            }
+
+            Run(runStart, runEnd, runY);
+
+            var pixelBuffer = image.Frames.RootFrame.PixelBuffer;
+
+            for (int i = 0; i < rows; i++)
+            {
+                int first = Math.Max(extents[i], 0);
+                int last = Math.Min(extents[rows + i], width - 1);
+
+                if (last >= first)
+                {
+                    pixelBuffer.DangerousGetRowSpan(rowFirst + i).Slice(first, last - first + 1).Fill(color);
+                }
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<int>.Shared.Return(extents);
         }
     }
 
@@ -472,12 +563,16 @@ public static class MvdiText
         int top = Math.Max(0, image.Height - 1 - high);
         int bottom = Math.Min(image.Height - 1, image.Height - 1 - low);
 
+        if (right < left)
+        {
+            return;
+        }
+
+        var pixelBuffer = image.Frames.RootFrame.PixelBuffer;
+
         for (int row = top; row <= bottom; row++)
         {
-            for (int column = left; column <= right; column++)
-            {
-                image[column, row] = color;
-            }
+            pixelBuffer.DangerousGetRowSpan(row).Slice(left, right - left + 1).Fill(color);
         }
     }
 }

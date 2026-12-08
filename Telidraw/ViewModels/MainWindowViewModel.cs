@@ -42,6 +42,22 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [ObservableProperty]
     private Bitmap? canvasImage;
 
+    /// <summary>
+    /// Frees the canvas bitmap that a new one replaces. A bitmap holds the whole canvas in native
+    /// memory (50 MB for 4096x3072), and one is made for every picture shown. Without this they
+    /// are freed only when the garbage collector runs their finalizers, and during an animated
+    /// draw the native memory can grow faster than that. The image control keeps its own
+    /// reference to the bitmap it shows, so that bitmap stays valid until the control has drawn
+    /// the new one.
+    /// </summary>
+    partial void OnCanvasImageChanged(Bitmap? oldValue, Bitmap? newValue)
+    {
+        if (!ReferenceEquals(oldValue, newValue))
+        {
+            oldValue?.Dispose();
+        }
+    }
+
     [ObservableProperty]
     private bool isAnimated;
 
@@ -3531,11 +3547,48 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             Interval = TimeSpan.FromMilliseconds(16) // ~60Hz
         };
 
+        // The animator advances in ticks of 16 ms, and a colour change redraws the whole page on
+        // this thread. On a slow device or a large canvas one redraw takes longer than a tick.
+        // A redraw for every tick then left this thread no time for input: measured on an iPad,
+        // a third of all its time went to blink redraws. So the animator gets the ticks that
+        // passed by the clock, with one redraw for all of them, and after a redraw the thread
+        // rests for as long as the redraw took before the next one starts.
+        var blinkClock = System.Diagnostics.Stopwatch.StartNew();
+        long tickedTo = 0;
+        long restUntil = 0;
+
         blinkTimer.Tick += (_, _) =>
         {
-            if (drawContext != null && drawContext.TickBlink(16))
+            if (drawContext == null)
             {
-                CanvasImage = drawContext.ToBitmap();
+                return;
+            }
+
+            long now = blinkClock.ElapsedMilliseconds;
+
+            if (now < restUntil)
+            {
+                return;
+            }
+
+            // At most half a second of ticks is made up after a long stop.
+            tickedTo = Math.Max(tickedTo, now - 30 * 16);
+
+            int steps = (int)((now - tickedTo) / 16);
+
+            if (steps < 1)
+            {
+                return;
+            }
+
+            tickedTo += steps * 16;
+
+            // The redraw puts its own picture on the canvas (OnImageUpdated).
+            if (drawContext.TickBlink(16, steps))
+            {
+                long took = blinkClock.ElapsedMilliseconds - now;
+
+                restUntil = blinkClock.ElapsedMilliseconds + took;
             }
         };
 
@@ -3836,6 +3889,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 // A newer context (file change, edit) replaced this one before the hand-over ran.
                 if (!ReferenceEquals(drawContext, context))
                 {
+                    bitmap.Dispose();
                     return;
                 }
 

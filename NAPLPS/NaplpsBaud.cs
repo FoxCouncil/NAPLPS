@@ -48,4 +48,60 @@ public static class NaplpsBaud
     {
         return rate > 0 ? bytes * BitsPerByte * 1000.0 / rate : 0;
     }
+
+    /// <summary>
+    /// One unit of a WAIT interval, in milliseconds. X3.110 5.3.2.8.2: the operand "gives the
+    /// time delay in units of 1/10 of a second".
+    /// </summary>
+    public const int WaitUnitMilliseconds = 100;
+
+    /// <summary>
+    /// How long a WAIT command holds the picture when its coded interval is zero, in milliseconds.
+    /// X3.110 5.3.2.8.2: "An operand of zero indicates a wait interval between zero and 1/10 of a
+    /// second (inclusive) that is implementation-dependent." This decoder holds for the whole
+    /// 1/10 of a second, so that the picture at the WAIT is seen.
+    /// </summary>
+    public const int WaitHoldMilliseconds = 100;
+
+    /// <summary>
+    /// How long a WAIT with a coded interval of <paramref name="tenths"/> units holds the picture,
+    /// in milliseconds. An interval of zero holds for <see cref="WaitHoldMilliseconds"/>.
+    /// </summary>
+    public static int WaitMilliseconds(int tenths)
+    {
+        return tenths > 0 ? tenths * WaitUnitMilliseconds : WaitHoldMilliseconds;
+    }
+
+    /// <summary>
+    /// How long a WAIT command holds the picture, in milliseconds. The interval is the first
+    /// period of the command and every additional one (X3.110 5.3.2.8.2: additional data bytes
+    /// "are treated as additional periods of waiting time"). A WAIT that is not valid is a null
+    /// operation and holds for 0.
+    /// </summary>
+    public static int WaitMilliseconds(WaitCommand wait)
+    {
+        if (!wait.IsValid)
+        {
+            return 0;
+        }
+
+        int tenths = wait.WaitTime;
+
+        foreach (byte period in wait.WaitTimes)
+        {
+            tenths += period;
+        }
+
+        return WaitMilliseconds(tenths);
+    }
+
+    /// <summary>
+    /// The time on the line clock, in milliseconds, after <paramref name="bytes"/> coded bytes at
+    /// <paramref name="rate"/> and <paramref name="waitMilliseconds"/> of WAIT holds. The holds do
+    /// not change with the rate. Returns 0 when pacing is off.
+    /// </summary>
+    public static double ClockMilliseconds(long bytes, double waitMilliseconds, int rate)
+    {
+        return rate > 0 ? bytes * BitsPerByte * 1000.0 / rate + waitMilliseconds : 0;
+    }
 }

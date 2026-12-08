@@ -73,11 +73,15 @@ public sealed class NCRArrayJsonConverter : JsonConverter<NCR[]>
             Resolve(value, 128,
                 ("C1Set", NaplpsState.C1Set)));
 
+        // A locking shift can put any G-set into the right area: the primary set (it also stands
+        // in for the single-byte codes of a JIS kanji set) and the supplementary set as well.
         writer.WriteString("GRight",
             Resolve(value, 160,
                 ("GeneralPDISet", NaplpsState.GeneralPDISet),
                 ("TelidonPDISet", NaplpsState.TelidonPDISet),
-                ("MosaicSet", NaplpsState.MosaicSet)));
+                ("MosaicSet", NaplpsState.MosaicSet),
+                ("PrimaryCharacterSet", NaplpsState.PrimaryCharacterSet),
+                ("SupplementaryCharacterSet", NaplpsState.SupplementaryCharacterSet)));
 
         writer.WriteEndObject();
     }

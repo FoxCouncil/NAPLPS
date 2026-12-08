@@ -47,12 +47,23 @@ public class Drawable
         public static bool HardText;
 
         /// <summary>
-        /// Render text with MVDI's vector-stroke glyphs (see <see cref="MvdiFont"/>) drawn on
-        /// the integer pel plotter to match the device character generator, instead of the anti-aliased
-        /// TrueType path. Defaults on for Prodigy. ThreadStatic, re-established per render.
+        /// The engine that draws the text of the render on this thread (see
+        /// <see cref="Drawing.TextEngine"/>). Null means <see cref="Drawing.TextEngine.Default"/>.
+        /// ThreadStatic, re-established per render (DrawContext.BeginRender).
         /// </summary>
         [ThreadStatic]
-        public static bool UseMvdiFont;
+        public static TextEngine? TextEngine;
+
+        /// <summary>
+        /// True when the text engine of this thread is MVDI's vector-stroke font (see
+        /// <see cref="MvdiFont"/>). Setting it picks that engine, or the TrueType engine. This is
+        /// the older form of <see cref="TextEngine"/>.
+        /// </summary>
+        public static bool UseMvdiFont
+        {
+            get => (TextEngine ?? Drawing.TextEngine.Default) == Drawing.TextEngine.Mvdi;
+            set => TextEngine = value ? Drawing.TextEngine.Mvdi : Drawing.TextEngine.TrueType;
+        }
 
         /// <summary>
         /// Authentic geometry mode: draw lines/outlines with an integer pel plotter and no
@@ -521,29 +532,29 @@ public class Drawable
         // Note to 5.3.2.4.2: with a logical pel of no width and no height every line is solid.
         if (fillableCommand.LogicalPel.X == 0 && fillableCommand.LogicalPel.Y == 0)
         {
-            return Pens.Solid(color, penWidth);
+            return new SolidPen(new SparseSolidBrush(color), penWidth);
         }
 
         switch (lineTexture)
         {
             case NaplpsTexture.LineTextures.Dotted:
             {
-                return new PatternPen(color, penWidth, new float[] { 1f, 1f });
+                return new PatternPen(new SparseSolidBrush(color), penWidth, new float[] { 1f, 1f });
             }
 
             case NaplpsTexture.LineTextures.Dashed:
             {
-                return new PatternPen(color, penWidth, new float[] { 3f, 3f });
+                return new PatternPen(new SparseSolidBrush(color), penWidth, new float[] { 3f, 3f });
             }
 
             case NaplpsTexture.LineTextures.DottedDashed:
             {
-                return new PatternPen(color, penWidth, new float[] { 1f, 1f, 3f, 1f });
+                return new PatternPen(new SparseSolidBrush(color), penWidth, new float[] { 1f, 1f, 3f, 1f });
             }
 
             default:
             {
-                return Pens.Solid(color, penWidth);
+                return new SolidPen(new SparseSolidBrush(color), penWidth);
             }
         }
     }

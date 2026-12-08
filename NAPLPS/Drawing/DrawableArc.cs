@@ -39,6 +39,12 @@ public class DrawableArc : Drawable, IDrawable
             return;
         }
 
+        // On Prodigy the curve is walked the way the decoder walks it (see MvdiArc).
+        if (Options.AuthenticGeometry && !Options.Antialias && DrawDeviceArc(image, size, brush, fillSource))
+        {
+            return;
+        }
+
         // Use floating point for precision - don't convert to integer Point yet
         var (startX, startY) = ConvertNormalizedToScreenF(size, _command.StartPoint.X, _command.StartPoint.Y);
         var (midX, midY) = ConvertNormalizedToScreenF(size, _command.IntermediatePointDisplacement.X, _command.IntermediatePointDisplacement.Y);
@@ -298,6 +304,146 @@ public class DrawableArc : Drawable, IDrawable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Draws the arc as the MVDI decoder does: the bars of its integer walk, each widened by
+    /// the pen. Returns false where this path does not apply (a dotted or dashed curve, or
+    /// three points on a line), and the caller draws the arc the older way.
+    /// </summary>
+    private bool DrawDeviceArc(Image<Rgba32> image, Size size, Brush brush, in FillSource fillSource)
+    {
+        var command = (FillableGeometricDrawingCommandBase)_command;
+        bool filled = _command.ShouldFill;
+        bool highlight = filled && _command.Texture.ShouldHighlight;
+        bool wantOutline = !filled || highlight;
+
+        bool isCircle = Math.Abs(_command.StartPoint.X - _command.EndPointDisplacement.X) < 0.0001f && Math.Abs(_command.StartPoint.Y - _command.EndPointDisplacement.Y) < 0.0001f;
+        int yExtent = MvdiText.VerticalExtent;
+        var pel = command.LogicalPel;
+
+        // A pen that reaches left of (or below) the drawing point lies wholly left of (below) it.
+        var trace = MvdiArc.Walk(_command.StartPoint, _command.IntermediatePointDisplacement, _command.EndPointDisplacement, isCircle, filled, size.Width, size.Height, yExtent,
+            shiftX: pel.X < 0 ? -1 : 0, shiftY: pel.Y < 0 ? -1 : 0);
+
+        if (trace == null)
+        {
+            return false;
+        }
+
+        // How far the pen reaches beyond its own pixel: one less than its size, with its sign.
+        int penWidth = MvdiText.DeviceX(MvdiText.ToInternal(Math.Abs(pel.X)), size.Width);
+        int penHeight = MvdiText.DeviceY(MvdiText.ToInternal(Math.Abs(pel.Y)), size.Height, yExtent);
+        penWidth = penWidth == 0 ? 0 : (pel.X < 0 ? -(penWidth - 1) : penWidth - 1);
+        penHeight = penHeight == 0 ? 0 : (pel.Y < 0 ? -(penHeight - 1) : penHeight - 1);
+
+        var (fg, bg) = command.GetColors(_command.State ?? new NaplpsState());
+        bool solidFill = _command.Texture.TexturePattern == NaplpsTexture.TexturePatterns.Solid;
+        var fillPixel = fg.ToISColor().ToPixel<Rgba32>();
+        int height = size.Height;
+
+        void FillRun(MvdiArc.Run run, Brush with, in FillSource source)
+        {
+            if (solidFill)
+            {
+                MvdiText.Fill(image, run.X, run.Y, run.Width, run.Height, fillPixel);
+                return;
+            }
+
+            int left = Math.Min(run.X, run.X + run.Width), right = Math.Max(run.X, run.X + run.Width);
+            int low = Math.Min(run.Y, run.Y + run.Height), high = Math.Max(run.Y, run.Y + run.Height);
+            int top = height - 1 - high, bottom = height - 1 - low;
+
+            FillShape(image, new[] { new PointF(left, top), new PointF(right + 1, top), new PointF(right + 1, bottom + 1), new PointF(left, bottom + 1) }, with, source);
+        }
+
+        if (filled)
+        {
+            if (trace.IsCircle)
+            {
+                foreach (var span in trace.Spans)
+                {
+                    FillRun(span, brush, fillSource);
+                }
+            }
+            else
+            {
+                // The area between the curve and its chord, then the chord with the pen.
+                var area = new PointF[trace.Path.Count];
+
+                for (int i = 0; i < area.Length; i++)
+                {
+                    area[i] = new PointF(trace.Path[i].X, height - 1 - trace.Path[i].Y);
+                }
+
+                if (area.Length >= 3)
+                {
+                    FillShape(image, area, brush, fillSource);
+                }
+
+                var (dxMin, dxMax, dyMin, dyMax) = GetPelOffsets(size);
+                var first = new PointF(trace.Path[0].X, height - trace.Path[0].Y);
+                var last = new PointF(trace.Path[^1].X, height - trace.Path[^1].Y);
+                FillShape(image, DrawableLine.PerpendicularHullOfSweptPel(first, last, dxMin, dxMax, dyMin, dyMax), brush, fillSource);
+            }
+
+            // The filled area takes in what the pen covers along the curve.
+            foreach (var run in trace.Outline)
+            {
+                FillRun(MvdiArc.Widen(run, penWidth, penHeight), brush, fillSource);
+            }
+        }
+
+        if (wantOutline && !highlight && _command.Texture.LineTexture != NaplpsTexture.LineTextures.Solid)
+        {
+            // A dotted or dashed curve: the pattern runs along the points of the same walk, so
+            // its dots and gaps lie where the solid curve lies.
+            var points = new List<PointF>(trace.Path.Count * (trace.IsCircle ? 4 : 1));
+
+            foreach (var (px, py) in trace.Path)
+            {
+                points.Add(new PointF(px, height - py));
+            }
+
+            if (trace.IsCircle && trace.Path.Count > 0)
+            {
+                // The walk went a quarter of the way round: the other three quarters are its mirror images.
+                var (cx, cy) = (trace.Path[0].X, trace.Path[^1].Y);
+
+                for (int i = trace.Path.Count - 1; i >= 0; i--)
+                {
+                    points.Add(new PointF(trace.Path[i].X, height - (2 * cy - trace.Path[i].Y)));
+                }
+
+                for (int i = 0; i < trace.Path.Count; i++)
+                {
+                    points.Add(new PointF(2 * cx - trace.Path[i].X, height - (2 * cy - trace.Path[i].Y)));
+                }
+
+                for (int i = trace.Path.Count - 1; i >= 0; i--)
+                {
+                    points.Add(new PointF(2 * cx - trace.Path[i].X, height - trace.Path[i].Y));
+                }
+            }
+
+            var (ox0, ox1, oy0, oy1, pelMajor, _) = GetDashPel(size);
+            DrawableLine.PlotDashedPolyline(image, points, asSet: false, ox0, ox1, oy0, oy1, pelMajor, DrawableLine.PelDashPattern(_command.Texture.LineTexture)!, fg.ToISColor(),
+                TextureGapColor(command.ColorMode, bg));
+        }
+        else if (wantOutline)
+        {
+            // A filled area's highlight is solid: black in colour modes 0 and 1, the background
+            // colour in mode 2. An arc that is not filled is drawn in the drawing colour.
+            var outline = (highlight ? (command.ColorMode == 2 ? bg : Color.Black) : fg).ToISColor().ToPixel<Rgba32>();
+
+            foreach (var run in trace.Outline)
+            {
+                var widened = MvdiArc.Widen(run, penWidth, penHeight);
+                MvdiText.Fill(image, widened.X, widened.Y, widened.Width, widened.Height, outline);
+            }
+        }
+
+        return true;
     }
 
     // Uses centralized NaplpsUtils.ConvertNormalizedToScreenF

@@ -3,6 +3,7 @@
 using SixLabors.ImageSharp.Drawing.Processing;
 using SixLabors.ImageSharp.Processing;
 using PointF = SixLabors.ImageSharp.PointF;
+using SixLabors.ImageSharp.Advanced;
 
 namespace NAPLPS.Drawing;
 
@@ -189,7 +190,6 @@ public class DrawableLine : Drawable, IDrawable
     /// </summary>
     internal static void PlotSweptPelLine(Image<Rgba32> image, PointF p1, PointF p2, float dxMin, float dxMax, float dyMin, float dyMax, ISColor color)
     {
-        var px = image;
         var rgba = color.ToPixel<Rgba32>();
 
         int ox0 = (int)MathF.Round(dxMin);
@@ -208,106 +208,178 @@ public class DrawableLine : Drawable, IDrawable
 
         int w = image.Width, h = image.Height;
 
-        void StampPel(int cx, int cy)
+        // The pel is stamped at every step of the line, in one colour, so the picture is the
+        // union of the stamps. In each row that union is one run of pixels: a step moves the
+        // pel by one pixel at most, and the pel is one pixel wide at least. Thus the line
+        // collects the extent of the run for each row, and each row is then filled once. A full
+        // stamp for each step wrote each pixel as many times as the pel is wide or high: with a
+        // thick pen on a large canvas that was nearly all the drawing time.
+        int rowFirst = Math.Max(0, Math.Min(y0, y1) + oy0);
+        int rowLast = Math.Min(h - 1, Math.Max(y0, y1) + oy1 - 1);
+
+        if (rowFirst > rowLast)
         {
-            for (int yy = cy + oy0; yy < cy + oy1; yy++)
-            {
-                if ((uint)yy >= (uint)h) continue;
-
-                for (int xx = cx + ox0; xx < cx + ox1; xx++)
-                {
-                    if ((uint)xx >= (uint)w) continue;
-                    px[xx, yy] = rgba;
-                }
-            }
-        }
-
-        if (!Options.AuthenticGeometry)
-        {
-            // The plain Bresenham line the library has always drawn outside Prodigy.
-            int dx = Math.Abs(x1 - x0);
-            int dy = -Math.Abs(y1 - y0);
-            int sx = x0 < x1 ? 1 : -1;
-            int sy = y0 < y1 ? 1 : -1;
-            int err = dx + dy;
-
-            while (true)
-            {
-                StampPel(x0, y0);
-
-                if (x0 == x1 && y0 == y1)
-                {
-                    break;
-                }
-
-                int e2 = 2 * err;
-
-                if (e2 >= dy)
-                {
-                    err += dy;
-                    x0 += sx;
-                }
-
-                if (e2 <= dx)
-                {
-                    err += dx;
-                    y0 += sy;
-                }
-            }
-
             return;
         }
 
-        // The Prodigy screen driver steps a line from its lower end. The error term starts at
-        // minus half the longer side, and the shorter side steps when it goes above zero.
-        // Measured on the MVDI decoder's glyph strokes, which go through the same line routine,
-        // and then on all Prodigy examples: 188 pages closer to the device, none further.
-        if (y0 < y1)
+        int rows = rowLast - rowFirst + 1;
+        int[] extents = System.Buffers.ArrayPool<int>.Shared.Rent(rows * 2);
+
+        try
         {
-            (x0, y0, x1, y1) = (x1, y1, x0, y0);
-        }
+            // extents[i] is the first pixel of row i, extents[rows + i] is the pixel after its last.
+            extents.AsSpan(0, rows).Fill(int.MaxValue);
+            extents.AsSpan(rows, rows).Fill(int.MinValue);
 
-        int lengthX = Math.Abs(x1 - x0);
-        int lengthY = y0 - y1;
-        int stepX = x0 < x1 ? 1 : -1;
-
-        StampPel(x0, y0);
-
-        if (lengthX > lengthY)
-        {
-            int error = -(lengthX / 2);
-
-            for (int i = 0; i < lengthX; i++)
+            // The stamps of one run: the pel at row cy, for each x from xa to xb.
+            void Run(int xa, int xb, int cy)
             {
-                x0 += stepX;
-                error += lengthY;
+                int first = Math.Min(xa, xb) + ox0;
+                int after = Math.Max(xa, xb) + ox1;
+                int from = Math.Max(cy + oy0, rowFirst);
+                int to = Math.Min(cy + oy1 - 1, rowLast);
 
-                if (error > 0)
+                for (int yy = from; yy <= to; yy++)
                 {
-                    y0--;
-                    error -= lengthX;
+                    int i = yy - rowFirst;
+
+                    if (first < extents[i])
+                    {
+                        extents[i] = first;
+                    }
+
+                    if (after > extents[rows + i])
+                    {
+                        extents[rows + i] = after;
+                    }
+                }
+            }
+
+            int runY = y0;
+            int runStart = x0;
+            int runEnd = x0;
+
+            // Takes the pel position (x, y) into the present run, or closes the run and starts the next.
+            void Stamp(int x, int y)
+            {
+                if (y != runY)
+                {
+                    Run(runStart, runEnd, runY);
+                    runY = y;
+                    runStart = x;
                 }
 
-                StampPel(x0, y0);
+                runEnd = x;
             }
-        }
-        else
-        {
-            int error = -(lengthY / 2);
 
-            for (int i = 0; i < lengthY; i++)
+            if (!Options.AuthenticGeometry)
             {
-                y0--;
-                error += lengthX;
+                // The plain Bresenham line the library has always drawn outside Prodigy.
+                int dx = Math.Abs(x1 - x0);
+                int dy = -Math.Abs(y1 - y0);
+                int sx = x0 < x1 ? 1 : -1;
+                int sy = y0 < y1 ? 1 : -1;
+                int err = dx + dy;
 
-                if (error > 0)
+                while (true)
                 {
-                    x0 += stepX;
-                    error -= lengthY;
+                    Stamp(x0, y0);
+
+                    if (x0 == x1 && y0 == y1)
+                    {
+                        break;
+                    }
+
+                    int e2 = 2 * err;
+
+                    if (e2 >= dy)
+                    {
+                        err += dy;
+                        x0 += sx;
+                    }
+
+                    if (e2 <= dx)
+                    {
+                        err += dx;
+                        y0 += sy;
+                    }
+                }
+            }
+            else
+            {
+                // The Prodigy screen driver steps a line from its lower end. The error term starts at
+                // minus half the longer side, and the shorter side steps when it goes above zero.
+                // Measured on the MVDI decoder's glyph strokes, which go through the same line routine,
+                // and then on all Prodigy examples: 188 pages closer to the device, none further.
+                if (y0 < y1)
+                {
+                    (x0, y0, x1, y1) = (x1, y1, x0, y0);
                 }
 
-                StampPel(x0, y0);
+                int lengthX = Math.Abs(x1 - x0);
+                int lengthY = y0 - y1;
+                int stepX = x0 < x1 ? 1 : -1;
+
+                runY = y0;
+                runStart = x0;
+                runEnd = x0;
+
+                if (lengthX > lengthY)
+                {
+                    int error = -(lengthX / 2);
+
+                    for (int i = 0; i < lengthX; i++)
+                    {
+                        x0 += stepX;
+                        error += lengthY;
+
+                        if (error > 0)
+                        {
+                            y0--;
+                            error -= lengthX;
+                        }
+
+                        Stamp(x0, y0);
+                    }
+                }
+                else
+                {
+                    int error = -(lengthY / 2);
+
+                    for (int i = 0; i < lengthY; i++)
+                    {
+                        y0--;
+                        error += lengthX;
+
+                        if (error > 0)
+                        {
+                            x0 += stepX;
+                            error -= lengthY;
+                        }
+
+                        Stamp(x0, y0);
+                    }
+                }
             }
+
+            Run(runStart, runEnd, runY);
+
+            var pixelBuffer = image.Frames.RootFrame.PixelBuffer;
+
+            for (int i = 0; i < rows; i++)
+            {
+                int first = Math.Max(extents[i], 0);
+                int after = Math.Min(extents[rows + i], w);
+
+                if (after > first)
+                {
+                    pixelBuffer.DangerousGetRowSpan(rowFirst + i).Slice(first, after - first).Fill(rgba);
+                }
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<int>.Shared.Return(extents);
         }
     }
 
