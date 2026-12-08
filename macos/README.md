@@ -58,7 +58,7 @@ open /Applications/Telidraw.app        # once, to register the extensions
 qlmanage -r && qlmanage -r cache     # reset Quick Look after a rebuild
 ```
 
-`pluginkit -m | grep naplps` should list `com.foxcouncil.naplps.quicklook` and `.preview`.
+`pluginkit -m | grep telidraw` should list `com.foxcouncil.telidraw.quicklook` and `.preview`.
 
 ## CI notes
 

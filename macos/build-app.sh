@@ -86,7 +86,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>Telidraw</string>
   <key>CFBundleDisplayName</key><string>Telidraw</string>
-  <key>CFBundleIdentifier</key><string>com.foxcouncil.naplps</string>
+  <key>CFBundleIdentifier</key><string>com.foxcouncil.telidraw</string>
   <key>CFBundleVersion</key><string>0.0.0</string>
   <key>CFBundleShortVersionString</key><string>0.0.0</string>
   <key>CFBundleExecutable</key><string>Telidraw</string>
@@ -160,9 +160,9 @@ EOF
     fi
     printf '</dict></plist>\n' >> "$1"
   }
-  write_entitlements "$ENT/app.entitlements"       com.foxcouncil.naplps           files.user-selected.read-write jit
-  write_entitlements "$ENT/quicklook.entitlements" com.foxcouncil.naplps.quicklook files.user-selected.read-only
-  write_entitlements "$ENT/preview.entitlements"   com.foxcouncil.naplps.preview   files.user-selected.read-only
+  write_entitlements "$ENT/app.entitlements"       com.foxcouncil.telidraw           files.user-selected.read-write jit
+  write_entitlements "$ENT/quicklook.entitlements" com.foxcouncil.telidraw.quicklook files.user-selected.read-only
+  write_entitlements "$ENT/preview.entitlements"   com.foxcouncil.telidraw.preview   files.user-selected.read-only
 
   # createdump is the .NET crash-dump helper: an extra unsandboxed executable that App Store
   # validation rejects. A store build has no use for it.

@@ -3,7 +3,7 @@
 <plist version="1.0"><dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleExecutable</key><string>NAPLPSQuickLook</string>
-  <key>CFBundleIdentifier</key><string>com.foxcouncil.naplps.quicklook</string>
+  <key>CFBundleIdentifier</key><string>com.foxcouncil.telidraw.quicklook</string>
   <key>CFBundleName</key><string>NAPLPSQuickLook</string>
   <key>CFBundleDisplayName</key><string>Telidraw Thumbnails</string>
   <key>CFBundlePackageType</key><string>XPC!</string>
