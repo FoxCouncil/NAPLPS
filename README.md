@@ -66,6 +66,7 @@ Toggle **View > Toolbox** to enter authoring mode. Toggle **View > Properties** 
 | [docs/telidraw.md](docs/telidraw.md) | ✍️ The DSL: keyword reference, directives, block structure, expression grammar, round-trip guarantees |
 | [docs/quickref.md](docs/quickref.md) | 🔖 Normative reference: opcode tables, operand layouts, in-use table rules |
 | [docs/gaps.md](docs/gaps.md) | 🕳️ Spec gaps and deliberate deviations, by category |
+| [docs/viewer.md](docs/viewer.md) | 📡 The WebAssembly viewer in a web page: WebSocket, file or any byte source to a canvas |
 | [docs/tools.md](docs/tools.md) | 🔧 Developer workflow: running tests, visual regression workflow, AOT status, dev commands, native interop examples |
 | [tools/aot/README.md](tools/aot/README.md) | 🌐 Ten native interop demos (C, C++, Rust, Python, Node.js, Go, Zig, PHP, Ruby, Swift) that link against the AOT-published library |
 | [IDEAS.md](IDEAS.md) | 💡 Ideas and open TODOs |

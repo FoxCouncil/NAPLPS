@@ -19,6 +19,8 @@ on:
       # The editor ships on the site as WebAssembly, so app and library changes redeploy it.
       - 'Telidraw/**'
       - 'Telidraw.Browser/**'
+      # The viewer and its stream module ship on the site as WebAssembly at /viewer/.
+      - 'NAPLPSWasm/**'
       - 'NAPLPS/**'
       # The landing page is README.md rendered, so editing it republishes the site.
       - 'README.md'
@@ -87,6 +89,19 @@ jobs:
           find "$GITHUB_WORKSPACE/_site/editor" -name '*.gz' -delete
           # Without this, Pages' Jekyll pass drops the _framework directory the loader needs.
           touch "$GITHUB_WORKSPACE/_site/.nojekyll"
+
+      # The viewer and naplps-stream.js, served at /viewer/. A page on another origin imports
+      # <site>/viewer/naplps-stream.js: Pages sends Access-Control-Allow-Origin: * for each file,
+      # and the module finds _framework from its own address.
+      - name: Publish viewer (WASM)
+        run: dotnet publish NAPLPSWasm/NAPLPSWasm.csproj -c Release -o "$RUNNER_TEMP/viewer-publish"
+
+      - name: Add viewer to site
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/_site/viewer"
+          cp -r "$RUNNER_TEMP/viewer-publish/wwwroot/." "$GITHUB_WORKSPACE/_site/viewer/"
+          find "$GITHUB_WORKSPACE/_site/viewer" -name '*.br' -delete
+          find "$GITHUB_WORKSPACE/_site/viewer" -name '*.gz' -delete
 
       # The repo's .nap corpus, served next to the bundle so the editor's File > Open
       # Example picker can fetch it same-origin. examples.json is the picker's manifest.
