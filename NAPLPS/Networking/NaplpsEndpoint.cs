@@ -26,9 +26,21 @@ public abstract class NaplpsEndpoint : IDisposable
     /// <summary>Fired on connect / disconnect / error. Argument is a human-readable status.</summary>
     public event Action<string>? StatusChanged;
 
+    /// <summary>
+    /// Fired (on a worker thread) when a connection that this side opened has ended: the remote
+    /// closed it, it failed, or this side disconnected. A consumer that shows a connected state
+    /// clears it here.
+    /// </summary>
+    public event Action? ConnectionClosed;
+
     protected void RaiseStatus(string status)
     {
         StatusChanged?.Invoke(status);
+    }
+
+    protected void RaiseConnectionClosed()
+    {
+        ConnectionClosed?.Invoke();
     }
 
     /// <summary>Records a received chunk and announces it.</summary>

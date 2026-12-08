@@ -127,6 +127,9 @@ public static class MenuTreeBuilder
                             new MenuNode { Header = "Start Listener", Command = vm.StartNetworkListenerCommand, FontAwesomeIcon = "fa-solid fa-circle-play", IsEnabledFn = v => !v.IsNetworkListening, ToolTip = "Begin accepting incoming NAPLPS streams on the configured port (default 5510)" },
                             new MenuNode { Header = "Stop Listener", Command = vm.StopNetworkListenerCommand, FontAwesomeIcon = "fa-solid fa-circle-stop", IsEnabledFn = v => v.IsNetworkListening },
                             MenuNode.Separator,
+                            new MenuNode { Header = "Connect...", Command = vm.ConnectToRemoteCommand, FontAwesomeIcon = "fa-solid fa-plug", IsEnabledFn = v => !v.IsNetworkConnected, ToolTip = "Connect to a NAPLPS byte stream (host and port, or a ws:// address) and draw the bytes as they arrive" },
+                            new MenuNode { Header = "Disconnect", Command = vm.DisconnectFromRemoteCommand, FontAwesomeIcon = "fa-solid fa-plug-circle-xmark", IsEnabledFn = v => v.IsNetworkConnected },
+                            MenuNode.Separator,
                             new MenuNode { Header = "Send Document to Remote", Command = vm.SendDocumentToRemoteCommand, FontAwesomeIcon = "fa-solid fa-paper-plane", IsEnabledFn = fileLoaded, ToolTip = "Push the current .nap byte stream to the configured remote host:port" }
                         }
                     },
@@ -143,6 +146,7 @@ public static class MenuTreeBuilder
                 Header = "View",
                 Children = new[]
                 {
+                    new MenuNode { Header = "Toolbar", Command = vm.ToggleTopToolbarCommand, FontAwesomeIcon = "fa-solid fa-bars", Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsTopToolbarVisible, IsEnabledFn = v => !v.IsEditorMode },
                     new MenuNode { Header = "Toolbox", Command = vm.ToggleToolboxCommand, FontAwesomeIcon = "fa-solid fa-pen-ruler", IsEnabledFn = fileLoaded },
                     new MenuNode { Header = "Properties", Command = vm.PropertiesCommand, FontAwesomeIcon = "fa-solid fa-circle-info", IsEnabledFn = fileLoaded },
                     new MenuNode { Header = "Layers", Command = vm.ToggleLayersCommand, FontAwesomeIcon = "fa-solid fa-layer-group", IsEnabledFn = fileLoaded },
@@ -155,6 +159,7 @@ public static class MenuTreeBuilder
                     new MenuNode { Header = "Zoom In", Command = vm.ZoomInCommand, FontAwesomeIcon = "fa-solid fa-magnifying-glass-plus", IsEnabledFn = fileLoaded },
                     new MenuNode { Header = "Zoom Out", Command = vm.ZoomOutCommand, FontAwesomeIcon = "fa-solid fa-magnifying-glass-minus", IsEnabledFn = fileLoaded },
                     new MenuNode { Header = "Fit to Window", Command = vm.FitToWindowCommand, FontAwesomeIcon = "fa-solid fa-expand", IsEnabledFn = fileLoaded },
+                    new MenuNode { Header = "Fullscreen", Command = vm.ToggleFullscreenCommand, FontAwesomeIcon = "fa-solid fa-up-right-and-down-left-from-center", Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsFullscreen },
                     MenuNode.Separator,
                     new MenuNode
                     {
@@ -173,6 +178,7 @@ public static class MenuTreeBuilder
                 Children = new[]
                 {
                     new MenuNode { Header = "Help (github.com)", Command = vm.HelpCommand, FontAwesomeIcon = "fa-solid fa-question" },
+                    new MenuNode { Header = "History of NAPLPS", Command = vm.HistoryOfNaplpsCommand, FontAwesomeIcon = "fa-solid fa-clock-rotate-left" },
                     MenuNode.Separator,
                     new MenuNode { Header = "GitHub Code", Command = vm.GitHubCommand, FontAwesomeIcon = "fa-brands fa-github" },
                     MenuNode.Separator,

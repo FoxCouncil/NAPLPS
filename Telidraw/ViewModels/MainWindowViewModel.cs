@@ -58,11 +58,48 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    /// <summary>
+    /// The Animate setting. On from the start. It says that a page plays at the line speed when
+    /// it is opened or drawn again on request (see <see cref="UpdateCanvas"/>). A change to the
+    /// page never starts the play: the picture after an edit shows at once.
+    /// </summary>
     [ObservableProperty]
-    private bool isAnimated;
+    private bool isAnimated = true;
 
+    /// <summary>
+    /// The Palette Animation setting. On from the start. It is not in effect while the toolbox
+    /// is open (see <see cref="IsPaletteAnimationActive"/>).
+    /// </summary>
     [ObservableProperty]
-    private bool isPaletteAnimationMode;
+    private bool isPaletteAnimationMode = true;
+
+    /// <summary>
+    /// True when the renderer draws with the live palette: the setting is on and the page is not
+    /// being edited. An edit must show each command in the colours it was drawn with.
+    /// </summary>
+    private bool IsPaletteAnimationActive => IsPaletteAnimationMode && !IsEditorMode;
+
+    /// <summary>
+    /// The View > Toolbar setting: the top toolbar (frame buttons) also shows while the page is
+    /// not being edited. Off from the start. In edit mode the toolbar shows whatever this
+    /// setting is (see <see cref="IsTopToolbarVisible"/>), and the setting cannot be changed.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTopToolbarVisible))]
+    private bool showTopToolbarOutsideEditMode;
+
+    /// <summary>
+    /// True when the top toolbar shows: always in edit mode (the toolbox is open), and outside
+    /// edit mode when View > Toolbar is on.
+    /// </summary>
+    public bool IsTopToolbarVisible => IsEditorMode || ShowTopToolbarOutsideEditMode;
+
+    /// <summary>
+    /// True while the app fills the screen: the window is in full screen mode on a desktop, and
+    /// the system bars are hidden where the app has no window (tablet, browser).
+    /// </summary>
+    [ObservableProperty]
+    private bool isFullscreen;
 
     /// <summary>
     /// Smooths shape edges in the preview. Off by default to match the device (and the renderer's
@@ -222,6 +259,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private EditorToolBase activeTool;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTopToolbarVisible))]
     private bool isEditorMode;
 
     /// <summary>Optional reference image shown behind the NAPLPS canvas so the user can
@@ -761,7 +799,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         await UpdateCanvas();
     }
 
-    [RelayCommand]
+    // The command runs until the play of the page ends. It stays available in that time:
+    // without this the menu item and the toolbar button are off while a page plays.
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task Open()
     {
         if (!await PromptSaveIfDirty())
@@ -802,7 +842,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     /// Pick a .nap from the repo's example corpus and load it like any file. The corpus is
     /// either served next to the WASM bundle (browser) or bundled in the app (iOS).
     /// </summary>
-    [RelayCommand]
+    // The command runs until the play of the page ends. It stays available in that time:
+    // without this the menu item and the toolbar button are off while a page plays.
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task OpenExample()
     {
         if (!Shell.HasExampleCorpus)
@@ -1363,21 +1405,28 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     #region Render Menu Handlers
 
-    [RelayCommand]
+    // The command runs until the play of the page ends. It stays available in that time:
+    // without this the menu item and the toolbar button are off while a page plays.
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task Rerender()
     {
-        await UpdateCanvas();
+        await UpdateCanvas(play: true);
     }
 
-    [RelayCommand]
+    // The command runs until the play of the page ends. It stays available in that time:
+    // without this the menu item and the toolbar button are off while a page plays.
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task ToggleAnimate()
     {
         IsAnimated = !IsAnimated;
 
-        await UpdateCanvas();
+        // On: the page plays from its start. Off: a play that runs stops and the whole page shows.
+        await UpdateCanvas(play: true);
     }
 
-    [RelayCommand]
+    // The command runs until the play of the page ends. It stays available in that time:
+    // without this the menu item and the toolbar button are off while a page plays.
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task SetBaudRate(string rate)
     {
         if (uint.TryParse(rate, out uint newRate))
@@ -1387,7 +1436,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             // Only restart rendering if animation is active
             if (IsAnimated)
             {
-                await UpdateCanvas();
+                await UpdateCanvas(play: true);
             }
         }
     }
@@ -1399,7 +1448,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         if (drawContext != null)
         {
-            drawContext.PaletteAnimationMode = IsPaletteAnimationMode;
+            drawContext.PaletteAnimationMode = IsPaletteAnimationActive;
         }
 
         await UpdateCanvas();
@@ -1581,6 +1630,46 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     #region Help Menu Handlers
 
+    /// <summary>
+    /// The page on the history of NAPLPS (Examples/telidraw/naplps_history.nap), carried in the
+    /// app as a resource so that the Help menu can show it on every platform.
+    /// </summary>
+    private const string HistoryResourceName = "Telidraw.naplps_history.nap";
+
+    /// <summary>Turns Animate on and plays the history page.</summary>
+    // The command runs until the play of the page ends. It stays available in that time:
+    // without this the menu item and the toolbar button are off while a page plays.
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task HistoryOfNaplps()
+    {
+        if (!await PromptSaveIfDirty())
+        {
+            return;
+        }
+
+        using var resource = typeof(MainWindowViewModel).Assembly.GetManifestResourceStream(HistoryResourceName);
+
+        if (resource == null)
+        {
+            await Shell.ShowMessageAsync("Error", "The history page is not in this build.");
+            return;
+        }
+
+        // A page is loaded from a path. The resource goes to the temporary folder first, as an
+        // example fetched from the site does.
+        var staged = IOPath.Combine(IOPath.GetTempPath(), "naplps_history.nap");
+
+        await using (var file = System.IO.File.Create(staged))
+        {
+            await resource.CopyToAsync(file);
+        }
+
+        IsAnimated = true;
+
+        // The page came from the app, not from a file of the user: Save asks for a place.
+        await FileLoad(staged, untitled: true);
+    }
+
     [RelayCommand]
     private async Task Help()
     {
@@ -1614,7 +1703,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     #region Editor Handlers
 
     [RelayCommand]
-    private void ToggleToolbox()
+    private async Task ToggleToolbox()
     {
         IsEditorMode = !IsEditorMode;
 
@@ -1622,6 +1711,76 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             ActiveTool = selectTool;
         }
+
+        // Editing works on the whole page: a play that runs stops and the page shows complete.
+        // The live palette goes off with the toolbox open and comes back when it closes.
+        if (drawContext != null && loadedFile != null)
+        {
+            drawContext.PaletteAnimationMode = IsPaletteAnimationActive;
+
+            await UpdateCanvas();
+        }
+    }
+
+    /// <summary>
+    /// Shows or hides the top toolbar outside edit mode. In edit mode the toolbar always shows:
+    /// the command does nothing there.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleTopToolbar()
+    {
+        if (IsEditorMode)
+        {
+            return;
+        }
+
+        ShowTopToolbarOutsideEditMode = !ShowTopToolbarOutsideEditMode;
+    }
+
+    private WindowState windowStateBeforeFullscreen = WindowState.Normal;
+
+    /// <summary>The edge-to-edge setting of a platform with no window, as it was when full screen began.</summary>
+    private bool? edgeToEdgeBeforeFullscreen;
+
+    /// <summary>
+    /// Enters or leaves full screen. On a desktop the main window goes to full screen mode and
+    /// comes back to the state it had. Where the app has no window, the platform hides its system
+    /// bars and gives the app the whole screen.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleFullscreen()
+    {
+        bool fullscreen = !IsFullscreen;
+
+        if (Shell.TopLevel is Window window)
+        {
+            if (fullscreen)
+            {
+                windowStateBeforeFullscreen = window.WindowState == WindowState.FullScreen ? WindowState.Normal : window.WindowState;
+                window.WindowState = WindowState.FullScreen;
+            }
+            else
+            {
+                window.WindowState = windowStateBeforeFullscreen;
+            }
+        }
+        else if (Shell.TopLevel?.InsetsManager is { } insets)
+        {
+            if (fullscreen)
+            {
+                edgeToEdgeBeforeFullscreen = insets.DisplayEdgeToEdgePreference;
+                insets.DisplayEdgeToEdgePreference = true;
+                insets.IsSystemBarVisible = false;
+            }
+            else
+            {
+                // The platform gets the setting it had: an iPad draws edge to edge from the start.
+                insets.IsSystemBarVisible = true;
+                insets.DisplayEdgeToEdgePreference = edgeToEdgeBeforeFullscreen ?? insets.DisplayEdgeToEdgePreference;
+            }
+        }
+
+        IsFullscreen = fullscreen;
     }
 
     [RelayCommand]
@@ -2498,7 +2657,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     // ---- Networking (TCP send/receive) ---------------------------------------------------
     private readonly NAPLPS.Networking.NaplpsNetworkService _network = new();
 
+    private readonly NAPLPS.Networking.NaplpsWebSocketClient _webSocket = new();
+
     [ObservableProperty] private bool isNetworkListening;
+
+    /// <summary>True while a byte stream opened by Connect is open.</summary>
+    [ObservableProperty] private bool isNetworkConnected;
     [ObservableProperty] private int networkListenPort = 5510;
     [ObservableProperty] private string networkRemoteHost = "127.0.0.1";
     [ObservableProperty] private int networkRemotePort = 5510;
@@ -2515,15 +2679,129 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        // Hook events on first start (idempotent per service instance).
-        _network.StatusChanged -= HandleNetworkStatus;
-        _network.StatusChanged += HandleNetworkStatus;
-        _network.BytesReceived -= OnNetworkBytesReceived;
-        _network.BytesReceived += OnNetworkBytesReceived;
+        HookNetworkEvents();
 
         _network.ClearReceivedBuffer();
         _network.StartListening(NetworkListenPort);
         IsNetworkListening = true;
+    }
+
+    /// <summary>Hooks the events of the two transports. Safe to call more than once.</summary>
+    private void HookNetworkEvents()
+    {
+        _network.StatusChanged -= HandleNetworkStatus;
+        _network.StatusChanged += HandleNetworkStatus;
+        _network.BytesReceived -= OnNetworkBytesReceived;
+        _network.BytesReceived += OnNetworkBytesReceived;
+        _network.ConnectionClosed -= HandleConnectionClosed;
+        _network.ConnectionClosed += HandleConnectionClosed;
+
+        _webSocket.StatusChanged -= HandleNetworkStatus;
+        _webSocket.StatusChanged += HandleNetworkStatus;
+        _webSocket.BytesReceived -= OnWebSocketBytesReceived;
+        _webSocket.BytesReceived += OnWebSocketBytesReceived;
+        _webSocket.ConnectionClosed -= HandleConnectionClosed;
+        _webSocket.ConnectionClosed += HandleConnectionClosed;
+    }
+
+    /// <summary>
+    /// Asks for the address of a byte stream and connects to it. The bytes are drawn as they
+    /// arrive, as with the listener.
+    /// </summary>
+    [RelayCommand]
+    private async Task ConnectToRemote()
+    {
+        var address = await ConnectDialogView.PromptAsync(NetworkRemoteHost, NetworkRemotePort);
+
+        if (address == null)
+        {
+            return;
+        }
+
+        NetworkRemoteHost = address.Value.Host;
+        NetworkRemotePort = address.Value.Port;
+
+        await ConnectToStreamAsync(NetworkRemoteHost, NetworkRemotePort);
+    }
+
+    /// <summary>
+    /// Connects to a byte stream: a TCP connection to <paramref name="host"/> and
+    /// <paramref name="port"/>, or a WebSocket when the host is a ws:// or wss:// address (the
+    /// port is then part of that address). A browser has WebSockets only. A stream that is open
+    /// is closed first. Returns true when the connection is open.
+    /// </summary>
+    public async Task<bool> ConnectToStreamAsync(string host, int port)
+    {
+        await DisconnectFromStreamAsync();
+
+        host = host.Trim();
+
+        bool isWebSocket = Uri.TryCreate(host, UriKind.Absolute, out var uri) && uri.Scheme is "ws" or "wss";
+
+        if (!isWebSocket && OperatingSystem.IsBrowser())
+        {
+            NetworkStatus = "Network: a browser can connect to a ws:// or wss:// address only";
+            return false;
+        }
+
+        HookNetworkEvents();
+
+        string target = isWebSocket ? host : $"{host}:{port}";
+
+        try
+        {
+            NetworkStatus = $"Network: connecting to {target}...";
+
+            if (isWebSocket)
+            {
+                _webSocket.ClearReceivedBuffer();
+                await _webSocket.ConnectAsync(uri!);
+            }
+            else
+            {
+                _network.ClearReceivedBuffer();
+                await _network.ConnectAsync(host, port);
+            }
+
+            IsNetworkConnected = true;
+        }
+        catch (System.Exception ex)
+        {
+            NetworkStatus = $"Network: connect failed — {ex.Message}";
+            IsNetworkConnected = false;
+        }
+
+        return IsNetworkConnected;
+    }
+
+    /// <summary>Closes the byte stream that Connect opened.</summary>
+    [RelayCommand]
+    private async Task DisconnectFromRemote()
+    {
+        await DisconnectFromStreamAsync();
+    }
+
+    /// <summary>Closes the byte stream that <see cref="ConnectToStreamAsync"/> opened, if one is open.</summary>
+    public async Task DisconnectFromStreamAsync()
+    {
+        _network.Disconnect();
+
+        if (_webSocket.IsConnected)
+        {
+            await _webSocket.DisconnectAsync();
+        }
+
+        IsNetworkConnected = false;
+    }
+
+    private void HandleConnectionClosed()
+    {
+        // The event comes from a worker thread, and also for a stream that this side closed
+        // to open the next one: the state is read when the UI thread gets to it.
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            IsNetworkConnected = _network.IsConnected || _webSocket.IsConnected;
+        });
     }
 
     [RelayCommand]
@@ -2566,13 +2844,35 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void OnNetworkBytesReceived(byte[] _)
     {
+        RenderReceivedBytes(_network);
+    }
+
+    private void OnWebSocketBytesReceived(byte[] _)
+    {
+        RenderReceivedBytes(_webSocket);
+    }
+
+    /// <summary>1 while a draw of received bytes waits for the UI thread.</summary>
+    private int receivedDrawQueued;
+
+    private void RenderReceivedBytes(NAPLPS.Networking.NaplpsEndpoint endpoint)
+    {
+        // A stream gives many small chunks. Each draw takes the whole buffer, so one draw that
+        // waits covers every chunk that arrives until it runs: no second one is queued.
+        if (Interlocked.Exchange(ref receivedDrawQueued, 1) == 1)
+        {
+            return;
+        }
+
         // Re-parse the entire received buffer and replace the loaded document. Cheap for
         // small streams, would need incremental rendering for large ones — defer that.
         Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
         {
+            Interlocked.Exchange(ref receivedDrawQueued, 0);
+
             try
             {
-                var bytes = _network.SnapshotReceivedBuffer();
+                var bytes = endpoint.SnapshotReceivedBuffer();
                 if (bytes.Length == 0) { return; }
 
                 loadedFile = NaplpsFormat.FromBytes(bytes);
@@ -3651,7 +3951,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         TitleBar = $"{DEFAULT_APP_NAME} [{Program.Version}]";
     }
 
-    private async Task FileLoad(string filePath)
+    /// <summary>
+    /// Loads a page from a file and draws it. With <paramref name="untitled"/> the page has no
+    /// file of the user behind it (the app supplied it): Save asks for a place.
+    /// </summary>
+    private async Task FileLoad(string filePath, bool untitled = false)
     {
         FileClose();
 
@@ -3724,7 +4028,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 _suppressTelidrawRecompile = false;
             }
 
-            loadedFilePath = filePath;
+            loadedFilePath = untitled ? DEFAULT_NEW_FILE_NAME : filePath;
 
             BuildDrawContext();
 
@@ -3739,7 +4043,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
             UpdateDiagnostics(loadedFile);
 
-            await UpdateCanvas();
+            // A page that is opened plays, when Animate is on. (The toolbox closed with the
+            // page that was open before.)
+            await UpdateCanvas(play: true);
         }
         catch (Exception ex)
         {
@@ -3861,7 +4167,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         drawContext?.Dispose();
 
         drawContext = new DrawContext(loadedFile, new SixLabors.ImageSharp.Size(width, height));
-        drawContext.PaletteAnimationMode = IsPaletteAnimationMode;
+        drawContext.PaletteAnimationMode = IsPaletteAnimationActive;
         drawContext.Antialias = IsAntialiasEnabled;
         drawContext.CommandFilter = LayerManager.IsVisible;
 
@@ -3903,7 +4209,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         CurrentFrame = (int)drawContext.CurrentIndex + 1;
     }
 
-    private async Task UpdateCanvas()
+    /// <summary>
+    /// Draws the whole page. With <paramref name="play"/> and the Animate setting on, the page is
+    /// drawn command by command at the line speed: that is for a page that was opened and for a
+    /// draw the user asked for (Re-render, Animate, Speed). Every other draw (an edit, undo, a
+    /// change of the view, bytes from the network) shows the finished picture at once, so that
+    /// work on a page is not held up by its animation.
+    /// </summary>
+    private async Task UpdateCanvas(bool play = false)
     {
         // A full render shows the whole stream: strokes are appended again.
         editFrame = null;
@@ -3932,7 +4245,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             renderCancellationToken = new CancellationTokenSource();
 
-            if (IsAnimated)
+            if (play && IsAnimated)
             {
                 // The renderer paces itself from each command's byte length; this only supplies
                 // the flat fallback used when the Speed menu is set to Fastest.

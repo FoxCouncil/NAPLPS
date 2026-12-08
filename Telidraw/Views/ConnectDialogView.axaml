@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+		xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+		xmlns:vm="using:Telidraw.ViewModels"
+		xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+		xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+		mc:Ignorable="d" d:DesignWidth="380" d:DesignHeight="180"
+
+		x:Class="Telidraw.Views.ConnectDialogView"
+		x:DataType="vm:ConnectDialogViewModel">
+	<DockPanel Margin="14">
+		<StackPanel DockPanel.Dock="Top" Orientation="Vertical" Spacing="10">
+
+			<TextBlock Text="Connect" FontWeight="Bold" FontSize="16"/>
+
+			<Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+				<TextBlock Grid.Row="0" Grid.Column="0" Text="Host:" VerticalAlignment="Center"/>
+				<TextBox Grid.Row="0" Grid.Column="1" Name="HostBox" Text="{Binding Host}" HorizontalAlignment="Stretch"
+						 ToolTip.Tip="A host name or an IP address (TCP), or a ws:// or wss:// address (WebSocket)"/>
+
+				<TextBlock Grid.Row="1" Grid.Column="0" Text="Port:" VerticalAlignment="Center"/>
+				<NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding Port}" Minimum="1" Maximum="65535" Increment="1" FormatString="0" HorizontalAlignment="Stretch"
+							   ToolTip.Tip="The TCP port. A ws:// or wss:// address carries its own port."/>
+			</Grid>
+
+		</StackPanel>
+
+		<StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,10,0,0">
+			<Button Content="Cancel" Command="{Binding CancelCommand}" Width="90"/>
+			<Button Content="Connect" Command="{Binding OkCommand}" Width="90" IsDefault="True"
+					Background="{DynamicResource SystemAccentColor}"/>
+		</StackPanel>
+
+		<Border/>
+	</DockPanel>
+</UserControl>

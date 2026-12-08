@@ -42,6 +42,20 @@ public partial class MainWindow : Window
         _nativeMenuBuilt = true;
     }
 
+    /// <summary>
+    /// The window can enter and leave full screen without the View menu (the title bar button
+    /// and the system shortcut on macOS). The menu check follows the window.
+    /// </summary>
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+
+        if (change.Property == WindowStateProperty && DataContext is MainWindowViewModel vm)
+        {
+            vm.IsFullscreen = WindowState == WindowState.FullScreen;
+        }
+    }
+
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);

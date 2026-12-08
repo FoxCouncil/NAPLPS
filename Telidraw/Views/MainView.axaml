@@ -50,6 +50,48 @@
 	<DockPanel>
 		<Menu x:Name="InWindowMenu" DockPanel.Dock="Top"/>
 
+		<!-- Top toolbar: frame, play, undo and zoom buttons. It shows in edit mode; outside edit mode View > Toolbar shows and hides it. -->
+		<Border x:Name="TopToolbar" DockPanel.Dock="Top" Background="{DynamicResource SystemControlBackgroundBase}" Padding="4,2" IsVisible="{Binding IsTopToolbarVisible}">
+			<StackPanel Orientation="Horizontal" Spacing="2">
+				<Button Command="{Binding FirstFrameCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="First frame (Home)" Padding="6">
+					<i:Icon Value="fa-solid fa-backward-fast" FontSize="16"/>
+				</Button>
+				<Button Command="{Binding PreviousFrameCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Previous frame (Left)" Padding="6">
+					<i:Icon Value="fa-solid fa-backward-step" FontSize="16"/>
+				</Button>
+				<Button Command="{Binding NextFrameCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Next frame (Right)" Padding="6">
+					<i:Icon Value="fa-solid fa-forward-step" FontSize="16"/>
+				</Button>
+				<Button Command="{Binding LastFrameCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Last frame (End)" Padding="6">
+					<i:Icon Value="fa-solid fa-forward-fast" FontSize="16"/>
+				</Button>
+				<Border Width="1" Margin="4,4" Background="Gray" Opacity="0.5"/>
+				<Button Command="{Binding RerenderCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Re-render" Padding="6">
+					<i:Icon Value="fa-solid fa-recycle" FontSize="16"/>
+				</Button>
+				<ToggleButton Command="{Binding ToggleAnimateCommand}" IsEnabled="{Binding IsFileLoaded}" IsChecked="{Binding IsAnimated, Mode=OneWay}" ToolTip.Tip="Animate" Padding="6">
+					<i:Icon Value="fa-solid fa-circle-play" FontSize="16"/>
+				</ToggleButton>
+				<Border Width="1" Margin="4,4" Background="Gray" Opacity="0.5"/>
+				<Button Command="{Binding UndoCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Undo" Padding="6">
+					<i:Icon Value="fa-solid fa-rotate-left" FontSize="16"/>
+				</Button>
+				<Button Command="{Binding RedoCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Redo" Padding="6">
+					<i:Icon Value="fa-solid fa-rotate-right" FontSize="16"/>
+				</Button>
+				<Border Width="1" Margin="4,4" Background="Gray" Opacity="0.5"/>
+				<Button Command="{Binding ZoomInCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Zoom In" Padding="6">
+					<i:Icon Value="fa-solid fa-magnifying-glass-plus" FontSize="16"/>
+				</Button>
+				<Button Command="{Binding ZoomOutCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Zoom Out" Padding="6">
+					<i:Icon Value="fa-solid fa-magnifying-glass-minus" FontSize="16"/>
+				</Button>
+				<Button Command="{Binding FitToWindowCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Fit to Window" Padding="6">
+					<i:Icon Value="fa-solid fa-expand" FontSize="16"/>
+				</Button>
+			</StackPanel>
+		</Border>
+
 		<Border DockPanel.Dock="Bottom" VerticalAlignment="Bottom" Background="{DynamicResource SystemControlBackgroundBase}" Padding="5">
 			<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
 				<i:Icon Value="fa-solid fa-floppy-disk" Margin="0,0,5,0" />

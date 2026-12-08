@@ -24,6 +24,12 @@ public class NaplpsNetworkService : NaplpsEndpoint
     private Task? _listenerTask;
     public bool IsListening => _listener != null;
 
+    private TcpClient? _client;
+    private CancellationTokenSource? _clientCts;
+
+    /// <summary>True while a connection made by <see cref="ConnectAsync"/> is open.</summary>
+    public bool IsConnected => _client != null;
+
     /// <summary>
     /// Begin listening for incoming NAPLPS streams on <paramref name="port"/>. Idempotent —
     /// stops any prior listener first. Each accepted client is read until close; bytes are
@@ -110,6 +116,106 @@ public class NaplpsNetworkService : NaplpsEndpoint
     }
 
     /// <summary>
+    /// Connects to <paramref name="host"/>:<paramref name="port"/> and reads the byte stream that
+    /// the remote sends, until <see cref="Disconnect"/> or until the remote closes. The bytes
+    /// surface through <see cref="NaplpsEndpoint.BytesReceived"/> as they arrive, in order. A
+    /// connection that is open is closed first. Throws when the connection cannot be made.
+    /// </summary>
+    public async Task ConnectAsync(string host, int port, CancellationToken ct = default)
+    {
+        Disconnect();
+
+        var client = new TcpClient();
+
+        try
+        {
+            await client.ConnectAsync(host, port, ct);
+        }
+        catch (System.Exception ex)
+        {
+            client.Dispose();
+            RaiseStatus($"Connect failed: {ex.Message}");
+
+            throw;
+        }
+
+        var cts = new CancellationTokenSource();
+
+        _client = client;
+        _clientCts = cts;
+
+        RaiseStatus($"Connected to {host}:{port}");
+        _ = Task.Run(() => ReadConnectionAsync(client, cts, $"{host}:{port}"), CancellationToken.None);
+    }
+
+    /// <summary>Closes the connection made by <see cref="ConnectAsync"/>, if one is open.</summary>
+    public void Disconnect()
+    {
+        var client = Interlocked.Exchange(ref _client, null);
+        var cts = Interlocked.Exchange(ref _clientCts, null);
+
+        if (client == null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts?.Cancel();
+            client.Close();
+        }
+        catch { /* best-effort */ }
+    }
+
+    private async Task ReadConnectionAsync(TcpClient client, CancellationTokenSource cts, string remote)
+    {
+        string end = "Remote closed the connection";
+
+        try
+        {
+            using var stream = client.GetStream();
+            var buffer = new byte[4096];
+
+            while (!cts.IsCancellationRequested)
+            {
+                int count = await stream.ReadAsync(buffer, cts.Token);
+
+                if (count <= 0)
+                {
+                    break;
+                }
+
+                Receive(buffer.AsSpan(0, count).ToArray());
+            }
+        }
+        catch (System.Exception ex) when (ex is OperationCanceledException or ObjectDisposedException || cts.IsCancellationRequested)
+        {
+            end = "Disconnected";
+        }
+        catch (System.Exception ex)
+        {
+            end = $"Read error: {ex.Message}";
+        }
+
+        if (cts.IsCancellationRequested)
+        {
+            end = "Disconnected";
+        }
+
+        // The remote ended the connection: this side still holds it. A newer connection is not touched.
+        if (Interlocked.CompareExchange(ref _client, null, client) == client)
+        {
+            Interlocked.CompareExchange(ref _clientCts, null, cts);
+        }
+
+        client.Dispose();
+        cts.Dispose();
+
+        RaiseStatus($"{end}: {remote}");
+        RaiseConnectionClosed();
+    }
+
+    /// <summary>
     /// Connect to <paramref name="host"/>:<paramref name="port"/> and push <paramref name="bytes"/>
     /// in a single send-and-close. Throws on connection failure; caller should wrap in try.
     /// </summary>
@@ -124,6 +230,7 @@ public class NaplpsNetworkService : NaplpsEndpoint
 
     public override void Dispose()
     {
+        Disconnect();
         StopListening();
         base.Dispose();
     }

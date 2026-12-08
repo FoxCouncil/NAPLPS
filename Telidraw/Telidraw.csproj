@@ -23,6 +23,9 @@
 		<!-- AvaloniaEdit needs the XSHD via Assembly.GetManifestResourceStream, so it must
 		     also be an EmbeddedResource (Avalonia assets can't be reached that way). -->
 		<EmbeddedResource Include="Assets\TelidrawHighlighting.xshd"/>
+		<!-- The page that Help > History of NAPLPS plays. It is the compiled example itself, so
+		     the app shows the same page on every platform, with or without an example corpus. -->
+		<EmbeddedResource Include="..\Examples\telidraw\naplps_history.nap" LogicalName="Telidraw.naplps_history.nap"/>
 	</ItemGroup>
 
 	<ItemGroup>

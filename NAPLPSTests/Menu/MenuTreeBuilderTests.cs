@@ -159,6 +159,141 @@ public class MenuTreeBuilderTests
     }
 
     [TestMethod]
+    public void EveryIconOfTheMenuAndOfTheViews_HasAGlyph()
+    {
+        // The app draws an icon from its own table of names. A name that is not in the table
+        // gives an empty icon and no error.
+        var names = new SortedSet<string>();
+
+        void Walk(IEnumerable<MenuNode> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                if (node.FontAwesomeIcon is { } icon)
+                {
+                    names.Add(icon);
+                }
+
+                if (node.Children is { } children)
+                {
+                    Walk(children);
+                }
+            }
+        }
+
+        Walk(MenuTreeBuilder.Build(NewVm(), PlatformGestureSet.ForPlatform(false)));
+
+        var views = Path.Combine(NAPLPSTests.Visual.VisualTestContext.SourceDir, "..", "Telidraw", "Views");
+
+        foreach (var file in Directory.GetFiles(views, "*.axaml", SearchOption.AllDirectories))
+        {
+            foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(System.IO.File.ReadAllText(file), "\"(fa-(?:solid|regular|brands) fa-[a-z0-9-]+)\""))
+            {
+                names.Add(match.Groups[1].Value);
+            }
+        }
+
+        Assert.IsTrue(names.Count > 60, $"{names.Count} icon names found");
+
+        var missing = names.Where(name =>
+        {
+            var (family, glyph) = global::Telidraw.Icons.FontAwesome.Parse(name);
+
+            return family is null || glyph == '\0';
+        }).ToList();
+
+        Assert.AreEqual(0, missing.Count, "no glyph for: " + string.Join(", ", missing));
+    }
+
+    [TestMethod]
+    public void AnimateAndPaletteAnimation_AreCheckedFromTheStart()
+    {
+        var vm = NewVm();
+        var tree = MenuTreeBuilder.Build(vm, PlatformGestureSet.ForPlatform(false));
+
+        Assert.IsTrue(FindNode(tree, "NAPLPS", "Animate").IsCheckedFn!(vm));
+        Assert.IsTrue(FindNode(tree, "NAPLPS", "Palette Animation").IsCheckedFn!(vm));
+    }
+
+    [TestMethod]
+    public void ViewMenu_HasToolbarAndFullscreenToggles()
+    {
+        var vm = NewVm();
+        var tree = MenuTreeBuilder.Build(vm, PlatformGestureSet.ForPlatform(false));
+
+        var toolbar = FindNode(tree, "View", "Toolbar");
+
+        Assert.AreSame(vm.ToggleTopToolbarCommand, toolbar.Command);
+        Assert.AreEqual(MenuToggle.CheckBox, toolbar.Toggle);
+
+        // Outside edit mode the toolbar is hidden from the start, and the item toggles it.
+        Assert.IsFalse(toolbar.IsCheckedFn!(vm), "the toolbar is hidden from the start");
+        Assert.IsTrue(toolbar.IsEnabledFn!(vm), "the item can be used outside edit mode");
+
+        vm.ToggleTopToolbarCommand.Execute(null);
+        Assert.IsTrue(vm.IsTopToolbarVisible);
+        Assert.IsTrue(toolbar.IsCheckedFn(vm));
+
+        vm.ToggleTopToolbarCommand.Execute(null);
+        Assert.IsFalse(vm.IsTopToolbarVisible);
+        Assert.IsFalse(toolbar.IsCheckedFn(vm));
+
+        // In edit mode the toolbar shows, and the item shows that and cannot be used.
+        vm.IsEditorMode = true;
+        Assert.IsTrue(toolbar.IsCheckedFn(vm));
+        Assert.IsFalse(toolbar.IsEnabledFn(vm), "the item cannot be used in edit mode");
+
+        vm.IsEditorMode = false;
+        Assert.IsFalse(toolbar.IsCheckedFn(vm));
+        Assert.IsTrue(toolbar.IsEnabledFn(vm));
+
+        var fullscreen = FindNode(tree, "View", "Fullscreen");
+
+        Assert.AreSame(vm.ToggleFullscreenCommand, fullscreen.Command);
+        Assert.AreEqual(MenuToggle.CheckBox, fullscreen.Toggle);
+        Assert.IsFalse(fullscreen.IsCheckedFn!(vm));
+
+        // Without a window the command still keeps the state that the menu shows.
+        vm.ToggleFullscreenCommand.Execute(null);
+        Assert.IsTrue(fullscreen.IsCheckedFn(vm));
+
+        vm.ToggleFullscreenCommand.Execute(null);
+        Assert.IsFalse(fullscreen.IsCheckedFn(vm));
+    }
+
+    [TestMethod]
+    public void HelpMenu_HasTheHistoryOfNaplps()
+    {
+        var vm = NewVm();
+        var tree = MenuTreeBuilder.Build(vm, PlatformGestureSet.ForPlatform(false));
+        var history = FindNode(tree, "Help", "History of NAPLPS");
+
+        Assert.AreSame(vm.HistoryOfNaplpsCommand, history.Command);
+        Assert.IsNull(history.IsEnabledFn, "the item needs no file");
+    }
+
+    [TestMethod]
+    public void NetworkMenu_HasConnectAndDisconnect()
+    {
+        var vm = NewVm();
+        var tree = MenuTreeBuilder.Build(vm, PlatformGestureSet.ForPlatform(false));
+
+        var connect = FindNode(tree, "NAPLPS", "Network", "Connect...");
+        var disconnect = FindNode(tree, "NAPLPS", "Network", "Disconnect");
+
+        Assert.AreSame(vm.ConnectToRemoteCommand, connect.Command);
+        Assert.AreSame(vm.DisconnectFromRemoteCommand, disconnect.Command);
+
+        Assert.IsTrue(connect.IsEnabledFn!(vm));
+        Assert.IsFalse(disconnect.IsEnabledFn!(vm));
+
+        vm.IsNetworkConnected = true;
+
+        Assert.IsFalse(connect.IsEnabledFn(vm));
+        Assert.IsTrue(disconnect.IsEnabledFn(vm));
+    }
+
+    [TestMethod]
     public void PlaceholderDisabledItems_HaveNoCommand()
     {
         var vm = NewVm();

@@ -96,6 +96,8 @@ public sealed class NaplpsWebSocketClient : NaplpsEndpoint
         {
             RaiseStatus($"Receive error: {ex.Message}");
         }
+
+        RaiseConnectionClosed();
     }
 
     /// <summary>Sends <paramref name="bytes"/> as a single binary frame.</summary>
