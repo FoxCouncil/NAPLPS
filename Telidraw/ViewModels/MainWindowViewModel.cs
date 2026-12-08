@@ -99,7 +99,19 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     /// the system bars are hidden where the app has no window (tablet, browser).
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsMenuVisible))]
+    [NotifyPropertyChangedFor(nameof(IsStatusBarVisible))]
     private bool isFullscreen;
+
+    /// <summary>
+    /// True when the in-window menu shows. Full screen hides it outside edit mode: the picture
+    /// gets the screen, and Escape or a double tap on the picture leaves full screen. In edit
+    /// mode the menu stays, because a tap on the picture is a tool action there.
+    /// </summary>
+    public bool IsMenuVisible => !IsFullscreen || IsEditorMode;
+
+    /// <summary>True when the status bar at the bottom shows. Full screen hides it.</summary>
+    public bool IsStatusBarVisible => !IsFullscreen;
 
     /// <summary>
     /// Smooths shape edges in the preview. Off by default to match the device (and the renderer's
@@ -260,6 +272,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsTopToolbarVisible))]
+    [NotifyPropertyChangedFor(nameof(IsMenuVisible))]
     private bool isEditorMode;
 
     /// <summary>Optional reference image shown behind the NAPLPS canvas so the user can
@@ -1783,6 +1796,23 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         IsFullscreen = fullscreen;
     }
 
+    /// <summary>
+    /// Leaves full screen when the page is not being edited: the action of Escape and of a
+    /// double tap on the picture, which stand in for the hidden menu. Returns true when full
+    /// screen was left.
+    /// </summary>
+    public bool LeaveFullscreenOutsideEditMode()
+    {
+        if (!IsFullscreen || IsEditorMode)
+        {
+            return false;
+        }
+
+        ToggleFullscreen();
+
+        return true;
+    }
+
     [RelayCommand]
     private void SetActiveTool(string toolName)
     {
@@ -2414,6 +2444,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void CancelDraw()
     {
+        // Outside edit mode there is nothing to cancel: Escape leaves full screen.
+        if (LeaveFullscreenOutsideEditMode())
+        {
+            return;
+        }
+
         if (ActiveTool != null)
         {
             ActiveTool.Reset();
@@ -2659,14 +2695,82 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private readonly NAPLPS.Networking.NaplpsWebSocketClient _webSocket = new();
 
-    [ObservableProperty] private bool isNetworkListening;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionStatus))]
+    [NotifyPropertyChangedFor(nameof(HasConnectionStatus))]
+    [NotifyPropertyChangedFor(nameof(NetworkListenerActionText))]
+    private bool isNetworkListening;
 
     /// <summary>True while a byte stream opened by Connect is open.</summary>
-    [ObservableProperty] private bool isNetworkConnected;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNetworkStreamActive))]
+    private bool isNetworkConnected;
+
+    /// <summary>True while the app tries to open again a byte stream that was lost.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNetworkStreamActive))]
+    private bool isNetworkReconnecting;
+
+    /// <summary>True while a byte stream is open or is being opened again: the Network menu item is then Disconnect.</summary>
+    public bool IsNetworkStreamActive => IsNetworkConnected || IsNetworkReconnecting;
+
+    /// <summary>
+    /// The state of the byte stream in a few words ("Connected: host", "Reconnecting to host (3 of
+    /// 10)", "Connection lost: host", "Disconnected"). Empty until Connect is used.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionStatus))]
+    [NotifyPropertyChangedFor(nameof(HasConnectionStatus))]
+    private string networkStreamStatus = string.Empty;
+
+    /// <summary>The connection segment of the status bar: the listener, then the byte stream.</summary>
+    public string ConnectionStatus
+    {
+        get
+        {
+            string listener = IsNetworkListening ? $"Listening on {NetworkListenPort}" : string.Empty;
+
+            if (listener.Length > 0 && NetworkStreamStatus.Length > 0)
+            {
+                return $"{listener}, {NetworkStreamStatus}";
+            }
+
+            return listener.Length > 0 ? listener : NetworkStreamStatus;
+        }
+    }
+
+    /// <summary>True when the status bar has a connection segment to show.</summary>
+    public bool HasConnectionStatus => ConnectionStatus.Length > 0;
+
+    /// <summary>The text of the one listener button of the Network panel.</summary>
+    public string NetworkListenerActionText => IsNetworkListening ? "Stop" : "Start";
+
+    /// <summary>How many times a lost byte stream is opened again before the app gives up.</summary>
+    public const int ReconnectAttempts = 10;
+
+    /// <summary>
+    /// The wait before the first attempt to open a lost stream again. Attempt n waits n times
+    /// this, and no more than 5 times this: 1, 2, 3, 4 and then 5 seconds, 40 seconds for all ten.
+    /// </summary>
+    public TimeSpan ReconnectDelayUnit { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>The stream that the user asked for and has not closed: it is opened again when it is lost.</summary>
+    private (string Host, int Port, string Name)? wantedStream;
+
+    private CancellationTokenSource? reconnectCancel;
+    private Task reconnectTask = Task.CompletedTask;
     [ObservableProperty] private int networkListenPort = 5510;
     [ObservableProperty] private string networkRemoteHost = "127.0.0.1";
     [ObservableProperty] private int networkRemotePort = 5510;
     [ObservableProperty] private string networkStatus = "Network: idle";
+
+    /// <summary>
+    /// The address that the Connect dialog shows: the public Telidraw stream from the start, then
+    /// the last address that was entered. Kept apart from the remote host and port of Send, which
+    /// is a TCP address only.
+    /// </summary>
+    [ObservableProperty] private string networkConnectHost = "wss://serve.telidraw.com/ws/nap";
+    [ObservableProperty] private int networkConnectPort = 5510;
 
     [RelayCommand]
     private void StartNetworkListener()
@@ -2711,17 +2815,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task ConnectToRemote()
     {
-        var address = await ConnectDialogView.PromptAsync(NetworkRemoteHost, NetworkRemotePort);
+        var address = await ConnectDialogView.PromptAsync(NetworkConnectHost, NetworkConnectPort);
 
         if (address == null)
         {
             return;
         }
 
-        NetworkRemoteHost = address.Value.Host;
-        NetworkRemotePort = address.Value.Port;
+        NetworkConnectHost = address.Value.Host;
+        NetworkConnectPort = address.Value.Port;
 
-        await ConnectToStreamAsync(NetworkRemoteHost, NetworkRemotePort);
+        await ConnectToStreamAsync(NetworkConnectHost, NetworkConnectPort);
     }
 
     /// <summary>
@@ -2741,37 +2845,104 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (!isWebSocket && OperatingSystem.IsBrowser())
         {
             NetworkStatus = "Network: a browser can connect to a ws:// or wss:// address only";
+            NetworkStreamStatus = "Connect failed: TCP is not available in a browser";
             return false;
         }
 
         HookNetworkEvents();
 
-        string target = isWebSocket ? host : $"{host}:{port}";
+        string name = isWebSocket ? uri!.Host : $"{host}:{port}";
 
-        try
+        NetworkStatus = $"Network: connecting to {(isWebSocket ? host : name)}...";
+        NetworkStreamStatus = $"Connecting to {name}";
+
+        string? error = await OpenStreamAsync(host, port, CancellationToken.None);
+
+        if (error == null)
         {
-            NetworkStatus = $"Network: connecting to {target}...";
-
-            if (isWebSocket)
-            {
-                _webSocket.ClearReceivedBuffer();
-                await _webSocket.ConnectAsync(uri!);
-            }
-            else
-            {
-                _network.ClearReceivedBuffer();
-                await _network.ConnectAsync(host, port);
-            }
-
+            wantedStream = (host, port, name);
             IsNetworkConnected = true;
+            NetworkStreamStatus = $"Connected: {name}";
         }
-        catch (System.Exception ex)
+        else
         {
-            NetworkStatus = $"Network: connect failed — {ex.Message}";
+            NetworkStatus = $"Network: connect failed — {error}";
+            NetworkStreamStatus = $"Connect failed: {name}";
             IsNetworkConnected = false;
         }
 
         return IsNetworkConnected;
+    }
+
+    /// <summary>
+    /// Opens the TCP connection or the WebSocket of a byte stream. Returns null when it is open,
+    /// and the text of the error when it is not.
+    /// </summary>
+    private async Task<string?> OpenStreamAsync(string host, int port, CancellationToken cancel)
+    {
+        try
+        {
+            if (Uri.TryCreate(host, UriKind.Absolute, out var uri) && uri.Scheme is "ws" or "wss")
+            {
+                _webSocket.ClearReceivedBuffer();
+                await _webSocket.ConnectAsync(uri, cancel);
+            }
+            else
+            {
+                _network.ClearReceivedBuffer();
+                await _network.ConnectAsync(host, port, cancel);
+            }
+
+            return null;
+        }
+        catch (System.Exception ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>
+    /// Opens again a stream that was lost: up to <see cref="ReconnectAttempts"/> attempts, each
+    /// after a wait (see <see cref="ReconnectDelayUnit"/>). Disconnect stops it. When no attempt
+    /// connects, the stream is given up and the status says that the connection is lost.
+    /// </summary>
+    private async Task ReconnectAsync((string Host, int Port, string Name) stream, CancellationToken cancel)
+    {
+        for (int attempt = 1; attempt <= ReconnectAttempts; attempt++)
+        {
+            NetworkStreamStatus = $"Reconnecting to {stream.Name} ({attempt} of {ReconnectAttempts})";
+
+            try
+            {
+                await Task.Delay(ReconnectDelayUnit * Math.Min(attempt, 5), cancel);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            string? error = await OpenStreamAsync(stream.Host, stream.Port, cancel);
+
+            if (cancel.IsCancellationRequested)
+            {
+                // Disconnect came during the attempt: it closes whatever the attempt opened.
+                return;
+            }
+
+            if (error == null)
+            {
+                IsNetworkConnected = true;
+                IsNetworkReconnecting = false;
+                NetworkStreamStatus = $"Connected: {stream.Name}";
+
+                return;
+            }
+        }
+
+        wantedStream = null;
+        IsNetworkReconnecting = false;
+        NetworkStatus = $"Network: connection lost, {ReconnectAttempts} attempts to connect again failed";
+        NetworkStreamStatus = $"Connection lost: {stream.Name}";
     }
 
     /// <summary>Closes the byte stream that Connect opened.</summary>
@@ -2781,9 +2952,39 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         await DisconnectFromStreamAsync();
     }
 
-    /// <summary>Closes the byte stream that <see cref="ConnectToStreamAsync"/> opened, if one is open.</summary>
+    /// <summary>
+    /// The one Network menu item for a byte stream: it closes the stream when one is open or is being
+    /// opened again, and asks for an address and connects when none is.
+    /// </summary>
+    [RelayCommand]
+    private async Task ToggleRemoteConnection()
+    {
+        if (IsNetworkStreamActive)
+        {
+            await DisconnectFromStreamAsync();
+        }
+        else
+        {
+            await ConnectToRemote();
+        }
+    }
+
+    /// <summary>
+    /// Closes the byte stream that <see cref="ConnectToStreamAsync"/> opened, if one is open, and
+    /// stops the attempts to open a lost one again.
+    /// </summary>
     public async Task DisconnectFromStreamAsync()
     {
+        bool hadStream = wantedStream != null;
+
+        wantedStream = null;
+
+        reconnectCancel?.Cancel();
+        reconnectCancel = null;
+
+        // An attempt that is in progress ends first: it uses the same transports.
+        await reconnectTask;
+
         _network.Disconnect();
 
         if (_webSocket.IsConnected)
@@ -2792,6 +2993,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
 
         IsNetworkConnected = false;
+        IsNetworkReconnecting = false;
+
+        if (hadStream)
+        {
+            NetworkStreamStatus = "Disconnected";
+        }
     }
 
     private void HandleConnectionClosed()
@@ -2801,6 +3008,14 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             IsNetworkConnected = _network.IsConnected || _webSocket.IsConnected;
+
+            // The stream ended and the user did not close it: open it again.
+            if (!IsNetworkConnected && !IsNetworkReconnecting && wantedStream is { } stream)
+            {
+                IsNetworkReconnecting = true;
+                reconnectCancel = new CancellationTokenSource();
+                reconnectTask = ReconnectAsync(stream, reconnectCancel.Token);
+            }
         });
     }
 
@@ -2809,6 +3024,20 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         _network.StopListening();
         IsNetworkListening = false;
+    }
+
+    /// <summary>The one listener item of the Network menu and of the Network panel: starts the listener, or stops it when it runs.</summary>
+    [RelayCommand]
+    private void ToggleNetworkListener()
+    {
+        if (IsNetworkListening)
+        {
+            StopNetworkListener();
+        }
+        else
+        {
+            StartNetworkListener();
+        }
     }
 
     [RelayCommand]

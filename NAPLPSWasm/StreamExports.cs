@@ -39,6 +39,19 @@ public static partial class StreamExports
     private static int _nextHandle = 1;
 
     /// <summary>
+    /// The version of the viewer, "major.minor.patch". It is the version of the NAPLPS library
+    /// that the viewer is built from, and of the Telidraw applications built with it.
+    /// </summary>
+    [JSExport]
+    public static string Version()
+    {
+        // The SDK can add "+<commit>" to the informational version.
+        string? version = typeof(NaplpsStreamSession).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false).OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+
+        return (version ?? "0.0.0").Split('+')[0];
+    }
+
+    /// <summary>
     /// Makes a session with a picture of <paramref name="width"/> by <paramref name="height"/>
     /// pixels, cleared to black. With <paramref name="prodigy"/> the stream is decoded as Prodigy
     /// whatever its first bytes are; without it the system is found from the stream. Returns the
@@ -88,6 +101,46 @@ public static partial class StreamExports
         }
 
         return Paint(entry.Session);
+    }
+
+    /// <summary>
+    /// Turns palette animation on or off (off from the start). With it the colour map is live,
+    /// as on a terminal with a colour look-up table: a SET COLOR that defines a map entry again
+    /// changes what is already drawn in that entry, and BLINK processes run when
+    /// <see cref="Tick"/> gives them time. The picture is then the one that the Telidraw editor
+    /// shows. Without it a pixel never changes after it is drawn.
+    /// </summary>
+    [JSExport]
+    public static void SetPaletteAnimation(int session, bool on)
+    {
+        Get(session).Session.PaletteAnimation = on;
+    }
+
+    /// <summary>
+    /// Gives the BLINK processes of the session <paramref name="milliseconds"/> of time and
+    /// draws the picture again when one of them changed a colour. Returns true when the picture
+    /// changed: blit it then. Does nothing without palette animation. Blink runs between chunks:
+    /// a chunk puts the colours back and starts the processes again.
+    /// </summary>
+    [JSExport]
+    public static bool Tick(int session, int milliseconds)
+    {
+        if (milliseconds < 0)
+        {
+            throw new ArgumentOutOfRangeException(null, $"the time of a tick must be 0 or more, not {milliseconds}");
+        }
+
+        return Get(session).Session.TickBlink(milliseconds);
+    }
+
+    /// <summary>
+    /// True when palette animation is on and the stream so far has a BLINK process that has not
+    /// ended: the picture changes with time, so keep the session and call <see cref="Tick"/>.
+    /// </summary>
+    [JSExport]
+    public static bool HasBlink(int session)
+    {
+        return Get(session).Session.HasBlink;
     }
 
     /// <summary>
@@ -163,14 +216,7 @@ public static partial class StreamExports
     /// </summary>
     private static int Paint(NaplpsStreamSession session)
     {
-        int count = session.CommandCount;
-
-        if (count > 0)
-        {
-            session.ExecTo(count - 1);
-        }
-
-        return session.Cursor;
+        return session.Paint();
     }
 
     /// <summary>

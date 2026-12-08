@@ -23,6 +23,8 @@ public class ViewerSettingsTests
         Assert.IsFalse(vm.IsTopToolbarVisible, "outside edit mode the toolbar is hidden until it is asked for");
         Assert.IsFalse(vm.IsFullscreen);
         Assert.IsFalse(vm.IsNetworkConnected);
+        Assert.AreEqual("wss://serve.telidraw.com/ws/nap", vm.NetworkConnectHost, "the Connect dialog starts with the public stream");
+        Assert.AreEqual("127.0.0.1", vm.NetworkRemoteHost, "Send keeps its own TCP address");
         Assert.IsFalse(vm.IsEditorMode);
     }
 
@@ -133,12 +135,15 @@ public class ViewerSettingsTests
 
             Assert.IsTrue(await vm.ConnectToStreamAsync("127.0.0.1", port));
             Assert.IsTrue(vm.IsNetworkConnected);
+            Assert.AreEqual($"Connected: 127.0.0.1:{port}", vm.ConnectionStatus);
 
             using var remote = await accept.WaitAsync(TimeSpan.FromSeconds(5));
 
             await vm.DisconnectFromStreamAsync();
 
             Assert.IsFalse(vm.IsNetworkConnected);
+            Assert.IsFalse(vm.IsNetworkReconnecting, "a stream that the user closed is not opened again");
+            Assert.AreEqual("Disconnected", vm.ConnectionStatus);
 
             // The remote sees the end of the stream.
             var buffer = new byte[1];
@@ -166,5 +171,7 @@ public class ViewerSettingsTests
         Assert.IsFalse(await vm.ConnectToStreamAsync("127.0.0.1", port));
         Assert.IsFalse(vm.IsNetworkConnected);
         StringAssert.StartsWith(vm.NetworkStatus, "Network: connect failed");
+        Assert.AreEqual($"Connect failed: 127.0.0.1:{port}", vm.ConnectionStatus);
+        Assert.IsFalse(vm.IsNetworkReconnecting, "a first connection that fails is not tried again");
     }
 }

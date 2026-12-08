@@ -93,6 +93,19 @@ public partial class MainView : UserControl
         {
             var tree = MenuTreeBuilder.Build(vm, PlatformGestureSet.Current);
             MenuRenderer.PopulateInWindowMenu(InWindowMenu, vm, tree);
+
+            // Full screen hides the menu outside edit mode. Set from code and not through a
+            // reflection binding: the trimmed builds keep only what code refers to.
+            var menu = InWindowMenu;
+            menu.IsVisible = vm.IsMenuVisible;
+
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MainWindowViewModel.IsMenuVisible))
+                {
+                    menu.IsVisible = vm.IsMenuVisible;
+                }
+            };
         }
 
         _menusBuilt = true;
@@ -251,6 +264,10 @@ public partial class MainView : UserControl
             // Pan and zoom gestures are decided here, on the way down to the tools: a tool
             // must never see the pointers of a pinch.
             canvasCell.AddHandler(PointerPressedEvent, OnCellPointerPressed, RoutingStrategies.Tunnel);
+
+            // Full screen hides the menu outside edit mode: a double tap on the picture leaves it.
+            canvasCell.DoubleTapped += (_, _) => (DataContext as MainWindowViewModel)?.LeaveFullscreenOutsideEditMode();
+
             canvasCell.AddHandler(PointerMovedEvent, OnCellPointerMoved, RoutingStrategies.Tunnel);
             canvasCell.AddHandler(PointerReleasedEvent, OnCellPointerReleased, RoutingStrategies.Tunnel);
             canvasCell.AddHandler(PointerCaptureLostEvent, OnCellPointerCaptureLost, RoutingStrategies.Tunnel | RoutingStrategies.Bubble | RoutingStrategies.Direct, handledEventsToo: true);

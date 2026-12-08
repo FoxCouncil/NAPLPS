@@ -7,7 +7,9 @@
 		<SupportedOSPlatformVersion>16.0</SupportedOSPlatformVersion>
 		<ApplicationId>com.foxcouncil.telidraw</ApplicationId>
 		<ApplicationTitle>Telidraw</ApplicationTitle>
-		<ApplicationDisplayVersion>0.3.1</ApplicationDisplayVersion>
+		<!-- The version of the app is the version of the library, read from the one place that
+		     holds it (NAPLPS.csproj, as macos/build-app.sh reads it). -->
+		<ApplicationDisplayVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../NAPLPS/NAPLPS.csproj')), '&lt;InformationalVersion&gt;([^&lt;]*)&lt;').Groups[1].Value)</ApplicationDisplayVersion>
 		<ApplicationVersion>1</ApplicationVersion>
 		<!-- The icon set in Assets.xcassets. AppIcon-1024.png is the Mac app's icon
 		     (macos/naplps.iconset/icon_512x512@2x.png) scaled to 13/16 with nearest-neighbor

@@ -32,6 +32,9 @@ public sealed class MenuNode
     public string? ToolTip { get; init; }
     public MenuToggle Toggle { get; init; } = MenuToggle.None;
 
+    /// <summary>The header for the current state of the ViewModel. It replaces <see cref="Header"/>, which is the header before the first refresh.</summary>
+    public Func<MainWindowViewModel, string>? HeaderFn { get; init; }
+
     public Func<MainWindowViewModel, bool>? IsEnabledFn { get; init; }
     public Func<MainWindowViewModel, bool>? IsCheckedFn { get; init; }
     public Func<MainWindowViewModel, bool>? IsVisibleFn { get; init; }

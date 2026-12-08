@@ -124,11 +124,9 @@ public static class MenuTreeBuilder
                         FontAwesomeIcon = "fa-solid fa-network-wired",
                         Children = new[]
                         {
-                            new MenuNode { Header = "Start Listener", Command = vm.StartNetworkListenerCommand, FontAwesomeIcon = "fa-solid fa-circle-play", IsEnabledFn = v => !v.IsNetworkListening, ToolTip = "Begin accepting incoming NAPLPS streams on the configured port (default 5510)" },
-                            new MenuNode { Header = "Stop Listener", Command = vm.StopNetworkListenerCommand, FontAwesomeIcon = "fa-solid fa-circle-stop", IsEnabledFn = v => v.IsNetworkListening },
+                            new MenuNode { Header = "Start Listener", HeaderFn = v => v.IsNetworkListening ? "Stop Listener" : "Start Listener", Command = vm.ToggleNetworkListenerCommand, FontAwesomeIcon = "fa-solid fa-circle-play", ToolTip = "Begin accepting incoming NAPLPS streams on the configured port (default 5510)" },
                             MenuNode.Separator,
-                            new MenuNode { Header = "Connect...", Command = vm.ConnectToRemoteCommand, FontAwesomeIcon = "fa-solid fa-plug", IsEnabledFn = v => !v.IsNetworkConnected, ToolTip = "Connect to a NAPLPS byte stream (host and port, or a ws:// address) and draw the bytes as they arrive" },
-                            new MenuNode { Header = "Disconnect", Command = vm.DisconnectFromRemoteCommand, FontAwesomeIcon = "fa-solid fa-plug-circle-xmark", IsEnabledFn = v => v.IsNetworkConnected },
+                            new MenuNode { Header = "Connect...", HeaderFn = v => v.IsNetworkStreamActive ? "Disconnect" : "Connect...", Command = vm.ToggleRemoteConnectionCommand, FontAwesomeIcon = "fa-solid fa-plug", ToolTip = "Connect to a NAPLPS byte stream (host and port, or a ws:// address) and draw the bytes as they arrive" },
                             MenuNode.Separator,
                             new MenuNode { Header = "Send Document to Remote", Command = vm.SendDocumentToRemoteCommand, FontAwesomeIcon = "fa-solid fa-paper-plane", IsEnabledFn = fileLoaded, ToolTip = "Push the current .nap byte stream to the configured remote host:port" }
                         }

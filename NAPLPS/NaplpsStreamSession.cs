@@ -1,5 +1,6 @@
 // Copyright (c) 2026 FoxCouncil & Contributors - https://github.com/FoxCouncil/NAPLPS
 
+using NAPLPS.Commands;
 using NAPLPS.Drawing;
 
 namespace NAPLPS;
@@ -46,6 +47,57 @@ public sealed class NaplpsStreamSession : IDisposable
     private NaplpsDecoder? _decoder;
     private DrawContext? _draw;
     private bool _appended;
+
+    /// <summary>With <see cref="PaletteAnimation"/>: the next <see cref="Paint"/> draws the whole picture again.</summary>
+    private bool _wholePaintDue;
+
+    /// <summary>The blink animator of the picture as it is now, or null until a tick needs one.</summary>
+    private BlinkAnimator? _blink;
+
+    /// <summary>Blink ticks have changed entries of the colour map of the decoder.</summary>
+    private bool _blinkMoved;
+
+    private bool _paletteAnimation;
+
+    /// <summary>
+    /// Palette animation: the colour map is live, as on a terminal that draws through a colour
+    /// look-up table. Off from the start, and then pixels never change after they are drawn (see
+    /// the model above). When it is on:
+    ///
+    /// - A SET COLOR that defines a map entry again changes what is already drawn in that entry.
+    ///   <see cref="Paint"/> then draws the whole picture again, with the same result as
+    ///   <see cref="DrawContext.Render"/> of the commands so far. Other commands are painted
+    ///   once, as before. Prodigy has a fixed palette and is not changed by this.
+    /// - BLINK processes run when the caller gives them time with <see cref="TickBlink"/>.
+    ///
+    /// Blink changes the colour map that the decoder also reads, so the map is put back before
+    /// more bytes are decoded: blink runs between appends, and each append starts its processes
+    /// again. Not available with a transparent background: the whole draw clears to black.
+    /// </summary>
+    public bool PaletteAnimation
+    {
+        get => _paletteAnimation;
+
+        set
+        {
+            ThrowIfDisposed();
+
+            if (value && TransparentBackground)
+            {
+                throw new InvalidOperationException("palette animation is not available with a transparent background");
+            }
+
+            if (!value)
+            {
+                RestoreBlink();
+            }
+
+            _paletteAnimation = value;
+        }
+    }
+
+    /// <summary>True when palette animation is on and the decoded stream has a BLINK process that has not ended.</summary>
+    public bool HasBlink => _paletteAnimation && Format is { } format && format.State.BlinkProcesses.Any(p => !p.IsFinished);
 
     public NaplpsStreamSession(int width, int height, bool prodigy, bool transparentBackground = false)
     {
@@ -110,6 +162,8 @@ public sealed class NaplpsStreamSession : IDisposable
             return CommandCount;
         }
 
+        RestoreBlink();
+
         return Ingest(_decoder.Feed(chunk));
     }
 
@@ -134,7 +188,93 @@ public sealed class NaplpsStreamSession : IDisposable
             if (!TryEstablish(atStreamEnd: true)) { return CommandCount; }
         }
 
+        RestoreBlink();
+
         return Ingest(_decoder!.Flush());
+    }
+
+    /// <summary>
+    /// Paints every command that is decoded and not yet painted. Without
+    /// <see cref="PaletteAnimation"/> this is <see cref="ExecTo"/> of the last command. With it,
+    /// the whole picture is drawn again when a command since the last paint defined a colour map
+    /// entry again, or when blink had changed the picture. Returns the number of commands painted
+    /// since the session was made.
+    /// </summary>
+    public int Paint()
+    {
+        ThrowIfDisposed();
+
+        if (_draw is null || CommandCount == 0)
+        {
+            return Cursor;
+        }
+
+        if (_paletteAnimation && _wholePaintDue)
+        {
+            _draw.Render();
+            Cursor = CommandCount;
+        }
+        else
+        {
+            ExecTo(CommandCount - 1);
+        }
+
+        _wholePaintDue = false;
+
+        return Cursor;
+    }
+
+    /// <summary>
+    /// Gives the BLINK processes <paramref name="milliseconds"/> of time (the unit of a blink
+    /// interval is 100 ms). When a process changes a colour, the whole picture is drawn again
+    /// with the changed colour map. Returns true when the picture changed. Does nothing without
+    /// <see cref="PaletteAnimation"/> or without a process that runs.
+    /// </summary>
+    public bool TickBlink(int milliseconds)
+    {
+        ThrowIfDisposed();
+
+        ArgumentOutOfRangeException.ThrowIfNegative(milliseconds);
+
+        if (!HasBlink || _draw is null)
+        {
+            return false;
+        }
+
+        // The picture that blink changes has every decoded command in it.
+        Paint();
+
+        if (_blink is null)
+        {
+            // Made while the colour map has its coded colours: the animator keeps them to put back.
+            _draw.InitializeBlinkAnimator();
+            _blink = _draw.BlinkAnimator;
+        }
+
+        if (!_draw.TickBlink(milliseconds))
+        {
+            return false;
+        }
+
+        _blinkMoved = true;
+
+        return true;
+    }
+
+    /// <summary>
+    /// Puts back the colours that blink changed, before the decoder reads the colour map again,
+    /// and drops the animator: the bytes to come can start or stop processes.
+    /// </summary>
+    private void RestoreBlink()
+    {
+        if (_blinkMoved)
+        {
+            _blink!.Reset();
+            _blinkMoved = false;
+            _wholePaintDue = true;
+        }
+
+        _blink = null;
     }
 
     /// <summary>Paint up through (and including) command <paramref name="cmdIndex"/>,
@@ -232,6 +372,18 @@ public sealed class NaplpsStreamSession : IDisposable
     {
         var commands = Format!.Commands;
         commands.AddRange(completed);
+
+        // The rule of DrawContext.Render for a colour map that changes under the picture.
+        if (Format.SystemType != NaplpsSystemType.Prodigy)
+        {
+            foreach (var sequence in completed)
+            {
+                if (sequence.Command is SetColorCommand setColor && sequence.State.ColorMode is 1 or 2 && setColor.Operands.Count > 0)
+                {
+                    _wholePaintDue = true;
+                }
+            }
+        }
 
         // Keep the animation frame count meaningful even though stepping does not consult it.
         _draw!.TotalFrames = (uint)Math.Max(0, commands.Count - 1);
@@ -575,6 +727,9 @@ public sealed class NaplpsStreamSession : IDisposable
         _draw = null;
         _decoder = null;
         _appended = false;
+        _wholePaintDue = false;
+        _blink = null;
+        _blinkMoved = false;
         Format = null;
         Cursor = 0;
 

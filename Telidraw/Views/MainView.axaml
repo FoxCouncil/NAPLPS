@@ -92,7 +92,7 @@
 			</StackPanel>
 		</Border>
 
-		<Border DockPanel.Dock="Bottom" VerticalAlignment="Bottom" Background="{DynamicResource SystemControlBackgroundBase}" Padding="5">
+		<Border x:Name="StatusBar" DockPanel.Dock="Bottom" VerticalAlignment="Bottom" Background="{DynamicResource SystemControlBackgroundBase}" Padding="5" IsVisible="{Binding IsStatusBarVisible}">
 			<StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch">
 				<i:Icon Value="fa-solid fa-floppy-disk" Margin="0,0,5,0" />
 				<TextBlock Text="{Binding FileName}" VerticalAlignment="Center" />
@@ -131,6 +131,9 @@
 				<TextBlock Text="{Binding CurrentFrame}" VerticalAlignment="Center" IsVisible="{Binding IsFileLoaded}"/>
 				<TextBlock Text="/" VerticalAlignment="Center" IsVisible="{Binding IsFileLoaded}"/>
 				<TextBlock Text="{Binding TotalFrames}" VerticalAlignment="Center" IsVisible="{Binding IsFileLoaded}"/>
+
+				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" IsVisible="{Binding HasConnectionStatus}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+				<TextBlock x:Name="ConnectionStatusText" Text="{Binding ConnectionStatus}" VerticalAlignment="Center" IsVisible="{Binding HasConnectionStatus}"/>
 
 				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" IsVisible="{Binding HasDiagnostics}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
 				<StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasDiagnostics}">
@@ -681,12 +684,7 @@
 							<TextBlock Text="Listen on port:" FontSize="11"/>
 							<NumericUpDown Value="{Binding NetworkListenPort}" Minimum="1" Maximum="65535" Increment="1" FormatString="0" HorizontalAlignment="Stretch"
 										   IsEnabled="{Binding !IsNetworkListening}"/>
-							<Grid ColumnDefinitions="*,*" ColumnSpacing="4">
-								<Button Grid.Column="0" Content="Start" Command="{Binding StartNetworkListenerCommand}"
-										IsEnabled="{Binding !IsNetworkListening}" HorizontalAlignment="Stretch"/>
-								<Button Grid.Column="1" Content="Stop" Command="{Binding StopNetworkListenerCommand}"
-										IsEnabled="{Binding IsNetworkListening}" HorizontalAlignment="Stretch"/>
-							</Grid>
+							<Button Content="{Binding NetworkListenerActionText}" Command="{Binding ToggleNetworkListenerCommand}" HorizontalAlignment="Stretch"/>
 							<Separator Margin="0,2"/>
 							<TextBlock Text="Remote host:" FontSize="11"/>
 							<TextBox Text="{Binding NetworkRemoteHost}"/>

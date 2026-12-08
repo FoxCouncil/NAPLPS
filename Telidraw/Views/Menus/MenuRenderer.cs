@@ -73,6 +73,7 @@ public static class MenuRenderer
         if (node.FontAwesomeIcon is not null) { Icons.MenuItem.SetIcon(item, node.FontAwesomeIcon); }
         if (node.ToolTip is not null)         { ToolTip.SetTip(item, node.ToolTip); }
 
+        if (node.HeaderFn is { } header)       { refreshers.Add(() => item.Header = header(vm)); }
         if (node.IsEnabledFn is { } isEnabled) { refreshers.Add(() => item.IsEnabled = isEnabled(vm)); }
         if (node.IsCheckedFn is { } isChecked) { refreshers.Add(() => item.IsChecked = isChecked(vm)); }
         if (node.IsVisibleFn is { } isVisible) { refreshers.Add(() => item.IsVisible = isVisible(vm)); }
@@ -110,6 +111,7 @@ public static class MenuRenderer
             case MenuToggle.Radio:    item.ToggleType = MenuItemToggleType.Radio;    break;
         }
 
+        if (node.HeaderFn is { } header)       { refreshers.Add(() => item.Header = header(vm)); }
         if (node.IsEnabledFn is { } isEnabled) { refreshers.Add(() => item.IsEnabled = isEnabled(vm)); }
         if (node.IsCheckedFn is { } isChecked) { refreshers.Add(() => item.IsChecked = isChecked(vm)); }
         // NativeMenuItem has no IsVisible; skip on macOS.

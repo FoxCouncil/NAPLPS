@@ -262,6 +262,49 @@ public class MenuTreeBuilderTests
     }
 
     [TestMethod]
+    public void Fullscreen_HidesTheMenuAndTheStatusBar_AndEscapeLeavesIt()
+    {
+        var vm = NewVm();
+
+        Assert.IsTrue(vm.IsMenuVisible);
+        Assert.IsTrue(vm.IsStatusBarVisible);
+
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        vm.ToggleFullscreenCommand.Execute(null);
+
+        Assert.IsFalse(vm.IsMenuVisible, "full screen hides the menu");
+        Assert.IsFalse(vm.IsStatusBarVisible, "full screen hides the status bar");
+        CollectionAssert.Contains(changed, nameof(vm.IsMenuVisible));
+        CollectionAssert.Contains(changed, nameof(vm.IsStatusBarVisible));
+
+        // In edit mode a tap on the picture is a tool action, so the menu stays as the way out.
+        changed.Clear();
+        vm.IsEditorMode = true;
+
+        Assert.IsTrue(vm.IsMenuVisible, "the menu shows in edit mode");
+        Assert.IsFalse(vm.IsStatusBarVisible);
+        CollectionAssert.Contains(changed, nameof(vm.IsMenuVisible));
+
+        // Escape cancels the tool in edit mode and does not leave full screen.
+        vm.CancelDrawCommand.Execute(null);
+        Assert.IsTrue(vm.IsFullscreen);
+        Assert.IsFalse(vm.LeaveFullscreenOutsideEditMode());
+
+        vm.IsEditorMode = false;
+        Assert.IsFalse(vm.IsMenuVisible);
+
+        // Outside edit mode Escape leaves full screen, once.
+        vm.CancelDrawCommand.Execute(null);
+
+        Assert.IsFalse(vm.IsFullscreen);
+        Assert.IsTrue(vm.IsMenuVisible);
+        Assert.IsTrue(vm.IsStatusBarVisible);
+        Assert.IsFalse(vm.LeaveFullscreenOutsideEditMode(), "nothing to leave");
+    }
+
+    [TestMethod]
     public void HelpMenu_HasTheHistoryOfNaplps()
     {
         var vm = NewVm();
@@ -273,24 +316,61 @@ public class MenuTreeBuilderTests
     }
 
     [TestMethod]
-    public void NetworkMenu_HasConnectAndDisconnect()
+    public void NetworkMenu_HasOneConnectItemNamedForTheConnectionState()
     {
         var vm = NewVm();
         var tree = MenuTreeBuilder.Build(vm, PlatformGestureSet.ForPlatform(false));
 
+        var network = FindNode(tree, "NAPLPS", "Network");
         var connect = FindNode(tree, "NAPLPS", "Network", "Connect...");
-        var disconnect = FindNode(tree, "NAPLPS", "Network", "Disconnect");
 
-        Assert.AreSame(vm.ConnectToRemoteCommand, connect.Command);
-        Assert.AreSame(vm.DisconnectFromRemoteCommand, disconnect.Command);
+        Assert.AreSame(vm.ToggleRemoteConnectionCommand, connect.Command);
+        Assert.IsNull(connect.IsEnabledFn, "the one item is available in both states");
+        Assert.IsFalse(network.Children!.Any(n => n.Header == "Disconnect"), "there is no second item");
 
-        Assert.IsTrue(connect.IsEnabledFn!(vm));
-        Assert.IsFalse(disconnect.IsEnabledFn!(vm));
+        Assert.AreEqual("Connect...", connect.HeaderFn!(vm));
 
         vm.IsNetworkConnected = true;
 
-        Assert.IsFalse(connect.IsEnabledFn(vm));
-        Assert.IsTrue(disconnect.IsEnabledFn(vm));
+        Assert.AreEqual("Disconnect", connect.HeaderFn(vm));
+
+        vm.IsNetworkConnected = false;
+
+        Assert.AreEqual("Connect...", connect.HeaderFn(vm));
+
+        // While a lost stream is being opened again the item stops that.
+        vm.IsNetworkReconnecting = true;
+
+        Assert.AreEqual("Disconnect", connect.HeaderFn(vm));
+    }
+
+    [TestMethod]
+    public void NetworkMenu_HasOneListenerItemNamedForTheListenerState()
+    {
+        var vm = NewVm();
+        var tree = MenuTreeBuilder.Build(vm, PlatformGestureSet.ForPlatform(false));
+
+        var network = FindNode(tree, "NAPLPS", "Network");
+        var listener = FindNode(tree, "NAPLPS", "Network", "Start Listener");
+
+        Assert.AreSame(vm.ToggleNetworkListenerCommand, listener.Command);
+        Assert.IsNull(listener.IsEnabledFn, "the one item is available in both states");
+        Assert.IsFalse(network.Children!.Any(n => n.Header == "Stop Listener"), "there is no second item");
+        Assert.AreEqual("Start Listener", listener.HeaderFn!(vm));
+        Assert.AreEqual("Start", vm.NetworkListenerActionText);
+        Assert.AreEqual(string.Empty, vm.ConnectionStatus);
+        Assert.IsFalse(vm.HasConnectionStatus);
+
+        vm.IsNetworkListening = true;
+
+        Assert.AreEqual("Stop Listener", listener.HeaderFn(vm));
+        Assert.AreEqual("Stop", vm.NetworkListenerActionText);
+        Assert.AreEqual("Listening on 5510", vm.ConnectionStatus);
+        Assert.IsTrue(vm.HasConnectionStatus);
+
+        vm.NetworkStreamStatus = "Connected: 127.0.0.1:5510";
+
+        Assert.AreEqual("Listening on 5510, Connected: 127.0.0.1:5510", vm.ConnectionStatus);
     }
 
     [TestMethod]
