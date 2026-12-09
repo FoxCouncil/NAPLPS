@@ -4,7 +4,9 @@
  *
  * Appends the file in two chunks split mid-stream, flushes, steps every command, verifies
  * the framebuffer lights up, paints a fill_rect cell block and a stroke_rect hairline
- * (command_count checked against the returned totals), draws a field-text run, and
+ * (command_count checked against the returned totals), draws a field-text run, checks
+ * the text pen (position and field size after a character, NULL outputs, bad handle,
+ * an unestablished context), and
  * resets. Exit 0 on success.
  *
  * Build (macOS):
@@ -84,6 +86,26 @@ int main(int argc, char** argv) {
                                          (const uint8_t*)s, (int32_t)strlen(s));
     if (after <= fr) { printf("draw_text failed: %d\n", after); return 1; }
     if (naplps_ctx_exec_to(ctx, after - 1) != after - 1) { printf("exec_to failed\n"); return 1; }
+
+    /* text pen: the Prodigy logon ID field (pen 36/256, 74/256; field 6/256 x 10/256)
+     * starts at x 90, y 302 (the field's rows 278..301) and is 15 x 24; one character
+     * moves the pen one field width */
+    const uint8_t m = 'M';
+    int32_t tp = naplps_ctx_draw_text(ctx, 36.0 / 256, 74.0 / 256, 7, 0, 6.0 / 256, 10.0 / 256, &m, 1);
+    if (tp <= after) { printf("draw_text for pen failed: %d\n", tp); return 1; }
+    int32_t px = -1, py = -1, pcw = -1, pch = -1;
+    if (naplps_ctx_text_pen(ctx, &px, &py, &pcw, &pch) != 0) { printf("text_pen failed\n"); return 1; }
+    if (px != 105 || py != 302 || pcw != 15 || pch != 24) {
+        printf("text_pen gave %d,%d %dx%d (expected 105,302 15x24)\n", px, py, pcw, pch);
+        return 1;
+    }
+    if (naplps_ctx_exec_to(ctx, tp - 1) != tp - 1) { printf("exec_to after pen text failed\n"); return 1; }
+    if (naplps_ctx_text_pen(ctx, NULL, &py, NULL, NULL) != 0 || py != 302) { printf("text_pen with NULLs failed\n"); return 1; }
+    if (naplps_ctx_text_pen((NaplpsCtx)0x7fffffff, &px, &py, &pcw, &pch) != -5) { printf("text_pen bad handle should be -5\n"); return 1; }
+    NaplpsCtx fresh = naplps_ctx_create(640, 480, 0);
+    if (naplps_ctx_text_pen(fresh, &px, &py, &pcw, &pch) != -3) { printf("text_pen before any byte should be -3\n"); return 1; }
+    naplps_ctx_destroy(fresh);
+    printf("text pen: 105,302 15x24 after one character\n");
 
     naplps_ctx_reset(ctx);
     fb = naplps_ctx_framebuffer(ctx, &w, &h, &stride);

@@ -359,6 +359,40 @@ public static unsafe class NativeExportsCtx
     }
 
     /// <summary>
+    /// The text pen and the character field size in framebuffer pixels, as decoded through
+    /// the last appended byte (see NaplpsStreamSession.TryGetTextPen): (x, y) is the pen as a
+    /// pixel edge, the field at the pen covering columns [x, x + cell_w) and rows
+    /// [y - cell_h, y). Any out pointer may be NULL. Returns 0; -3 before the system type is
+    /// established (nothing appended to a context not created NAPLPS_MODE_PRODIGY), when
+    /// the out values are left untouched; -5 for a bad handle.
+    /// </summary>
+    [UnmanagedCallersOnly(EntryPoint = "naplps_ctx_text_pen")]
+    public static int TextPen(nint handle, int* outX, int* outY, int* outCellW, int* outCellH)
+    {
+        var ctx = Get(handle);
+        if (ctx is null) { return ErrBadHandle; }
+
+        try
+        {
+            if (!ctx.Session.TryGetTextPen(out var x, out var y, out var cellW, out var cellH))
+            {
+                return ErrInvalid;
+            }
+
+            if (outX != null) { *outX = x; }
+            if (outY != null) { *outY = y; }
+            if (outCellW != null) { *outCellW = cellW; }
+            if (outCellH != null) { *outCellH = cellH; }
+
+            return 0;
+        }
+        catch
+        {
+            return ErrException;
+        }
+    }
+
+    /// <summary>
     /// Refresh and return the pinned RGBA8888 framebuffer pointer (stride = width * 4).
     /// The pointer stays valid for the context's lifetime; contents are coherent only
     /// between the caller's own calls. Returns null on error.
