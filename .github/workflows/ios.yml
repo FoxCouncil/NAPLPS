@@ -55,6 +55,7 @@ jobs:
           printf '%s' "$MAC_DIST_CERT_P12" | base64 -d > "$RUNNER_TEMP/dist.p12"
           security import "$RUNNER_TEMP/dist.p12" -k "$KEYCHAIN" -P "$MAC_DIST_CERT_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/dist.p12"
+          bash .github/scripts/mask-signing-identities.sh "$KEYCHAIN"
           security list-keychains -d user -s "$KEYCHAIN" "$HOME/Library/Keychains/login.keychain-db"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
 

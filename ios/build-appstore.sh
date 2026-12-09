@@ -50,7 +50,7 @@ for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Dev
   cp "$IOS_PROFILE_APP" "$dir/$PROFILE_UUID.mobileprovision"
 done
 
-echo "== publish $BUNDLE_ID (build ${BUILD_NUMBER:-1}) signed by '$CODESIGN_ID' with profile '$PROFILE_NAME' =="
+echo "== publish $BUNDLE_ID (build ${BUILD_NUMBER:-1}) with profile '$PROFILE_NAME' =="
 # -t:Rebuild: an incremental device build can keep stale AOT objects, and the app then aborts
 # at launch. ValidateXcodeVersion: the SDK pack names one Xcode version; newer ones build it.
 "$DOTNET" publish "$ROOT/Telidraw.iOS/Telidraw.iOS.csproj" -t:Rebuild -c Release -r ios-arm64 \
