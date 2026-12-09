@@ -72,13 +72,6 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
         run: bash ios/build-appstore.sh "$RUNNER_TEMP/out"
 
-      # Kept for 90 days, as the Mac pkg is: this is the artifact that went to TestFlight.
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: Telidraw-appstore-ipa
-          path: ${{ runner.temp }}/out/Telidraw.ipa
-          retention-days: 90
-
       # The App Store Connect API key replaces any Apple ID credential: no account password
       # or 2FA material ever reaches CI, and the key can be role- and app-scoped in ASC.
       - name: Upload to TestFlight
