@@ -359,6 +359,44 @@ public static unsafe class NativeExportsCtx
     }
 
     /// <summary>
+    /// Store a w x h rectangle of RGBA8888 pixels (rows stride bytes apart) into the canvas
+    /// at (x, y), the framebuffer's y running down, clipped to the canvas (see
+    /// NaplpsStreamSession.PutPixels). Commands painted later draw over the pixels; decoder
+    /// state and the command list are unchanged. Returns 0 (also when the rectangle lies
+    /// wholly outside the canvas); -3 for a NULL buffer, a non-positive size, a stride less
+    /// than w * 4, a buffer larger than 2 GiB, before the system type is established (no
+    /// canvas yet), or with palette animation on; -5 for a bad handle.
+    /// </summary>
+    [UnmanagedCallersOnly(EntryPoint = "naplps_ctx_put_pixels")]
+    public static int PutPixels(nint handle, int x, int y, int w, int h, byte* rgba, int stride)
+    {
+        var ctx = Get(handle);
+        if (ctx is null) { return ErrBadHandle; }
+        if (rgba == null || w <= 0 || h <= 0 || stride < (long)w * 4) { return ErrInvalid; }
+
+        long length = (long)(h - 1) * stride + (long)w * 4;
+        if (length > int.MaxValue) { return ErrInvalid; }
+
+        try
+        {
+            ctx.Session.PutPixels(x, y, w, h, new ReadOnlySpan<byte>(rgba, (int)length), stride);
+            return 0;
+        }
+        catch (InvalidOperationException)
+        {
+            return ErrInvalid;
+        }
+        catch (ArgumentException)
+        {
+            return ErrInvalid;
+        }
+        catch
+        {
+            return ErrException;
+        }
+    }
+
+    /// <summary>
     /// Refresh and return the pinned RGBA8888 framebuffer pointer (stride = width * 4).
     /// The pointer stays valid for the context's lifetime; contents are coherent only
     /// between the caller's own calls. Returns null on error.

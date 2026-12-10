@@ -717,6 +717,82 @@ public sealed class NaplpsStreamSession : IDisposable
         _draw.Image.CopyPixelDataTo(destination.AsSpan(0, Width * Height * 4));
     }
 
+    /// <summary>
+    /// Store a rectangle of RGBA8888 pixels into the canvas: the host writing the picture
+    /// itself, for a host that also changes the screen outside the stream (a window restored
+    /// from a save, for example) and needs the canvas to hold what the screen holds.
+    /// <paramref name="rgba"/> holds <paramref name="height"/> rows of
+    /// <paramref name="width"/> pixels, 4 bytes each in the framebuffer's order (R, G, B, A),
+    /// the rows <paramref name="stride"/> bytes apart; the first row goes to row
+    /// <paramref name="y"/> (the framebuffer's y running down) and the first pixel of a row to
+    /// column <paramref name="x"/>. The rectangle is clipped to the canvas; the part outside
+    /// is not read. The bytes are stored as given, alpha included.
+    ///
+    /// The pixels are stored at the moment of the call. Commands painted later - including
+    /// commands already decoded and not yet painted - draw over them, and a scroll moves them
+    /// as it moves any pixel. Decoder state, the command list and <see cref="Cursor"/> are not
+    /// changed. The pixels are not kept by <see cref="Reset"/>, which stands up a new canvas.
+    ///
+    /// Not available with <see cref="PaletteAnimation"/> on: a whole draw again
+    /// (<see cref="Paint"/>, <see cref="TickBlink"/>) clears the canvas and draws the commands
+    /// only, so stored pixels would be lost. Throws InvalidOperationException then, and before
+    /// the system type is established (no canvas yet).
+    /// </summary>
+    public void PutPixels(int x, int y, int width, int height, ReadOnlySpan<byte> rgba, int stride)
+    {
+        ThrowIfDisposed();
+
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(width, 0);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(height, 0);
+        if (stride < (long)width * 4) { throw new ArgumentOutOfRangeException(nameof(stride), "stride is less than width * 4"); }
+        if (rgba.Length < (long)(height - 1) * stride + (long)width * 4) { throw new ArgumentException("buffer too small", nameof(rgba)); }
+
+        if (_paletteAnimation)
+        {
+            throw new InvalidOperationException("pixels cannot be stored with palette animation on: a whole draw would discard them");
+        }
+
+        if (_draw is null)
+        {
+            throw new InvalidOperationException("no canvas: the system type is not established");
+        }
+
+        // Clip to the canvas, in long arithmetic: x + width can pass int.MaxValue.
+        long left = Math.Max(0L, x);
+        long top = Math.Max(0L, y);
+        long right = Math.Min((long)Width, (long)x + width);
+        long bottom = Math.Min((long)Height, (long)y + height);
+
+        if (left >= right || top >= bottom)
+        {
+            return;
+        }
+
+        int columns = (int)(right - left);
+        int firstColumn = (int)left;
+        int firstRow = (int)top;
+        int rows = (int)(bottom - top);
+        long firstOffset = (top - y) * stride + (left - x) * 4L;
+
+        unsafe
+        {
+            fixed (byte* source = rgba)
+            {
+                // The accessor callback cannot capture a span; it takes the pinned address.
+                nint origin = (nint)(source + firstOffset);
+
+                _draw.Image.ProcessPixelRows(accessor =>
+                {
+                    for (int row = 0; row < rows; row++)
+                    {
+                        var pixels = new ReadOnlySpan<Rgba32>((byte*)origin + (long)row * stride, columns);
+                        pixels.CopyTo(accessor.GetRowSpan(firstRow + row).Slice(firstColumn, columns));
+                    }
+                });
+            }
+        }
+    }
+
     /// <summary>Clear the decoder state, command list, and canvas for a fresh page.</summary>
     public void Reset()
     {
