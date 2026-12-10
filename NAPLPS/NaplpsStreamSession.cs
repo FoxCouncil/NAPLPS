@@ -812,6 +812,53 @@ public sealed class NaplpsStreamSession : IDisposable
         TryEstablish(atStreamEnd: false);
     }
 
+    /// <summary>
+    /// The text pen and the character field, in framebuffer pixels, as the decoder holds them
+    /// after the last byte decoded (painting does not move them): what a host needs to draw a
+    /// text cursor at the pen. (<paramref name="x"/>, <paramref name="y"/>) is the pen, the
+    /// lower-left corner of the character field, as a pixel EDGE: the field a character drawn
+    /// there occupies is columns [x, x + cellW) and rows [y - cellH, y) (the rows above y, the
+    /// framebuffer's y running down). The mapping is the one the MVDI text engine (the engine
+    /// of every session) draws the field with: the pen and the far corner of the field are
+    /// taken in the decoder's units and mapped to pixels as <see cref="MvdiText.DeviceX"/> and
+    /// <see cref="MvdiText.DeviceY"/> map them, and the sizes are the differences of the two,
+    /// so a field can be a pixel wider or taller at one pen than at another. The field is
+    /// reported unrotated and unmirrored. A pen off the screen gives coordinates outside the
+    /// framebuffer; they are not clamped. False before the system type is established (no
+    /// bytes appended to a session not forced to Prodigy).
+    /// </summary>
+    public bool TryGetTextPen(out int x, out int y, out int cellW, out int cellH)
+    {
+        ThrowIfDisposed();
+
+        x = y = cellW = cellH = 0;
+
+        var state = Format?.State;
+
+        if (state is null || _draw is null)
+        {
+            return false;
+        }
+
+        // As DrawableAsciiChar.DrawMvdiFont: the cursor and the character size in the
+        // decoder's units, the field from the cursor to the far corner.
+        int yExtent = (int)Math.Round(_draw.DisplayRatio * MvdiText.Unit);
+        int cursorX = MvdiText.ToInternal(state.Pen.X);
+        int cursorY = MvdiText.ToInternal(state.Pen.Y);
+        int charWidth = Math.Max(1, Math.Abs(MvdiText.ToInternal(state.CharSize.X)));
+        int charHeight = Math.Max(1, Math.Abs(MvdiText.ToInternal(state.CharSize.Y)));
+
+        int left = MvdiText.DeviceX(cursorX, Width);
+        int bottom = MvdiText.DeviceY(cursorY, Height, yExtent);
+
+        x = left;
+        y = Height - bottom;
+        cellW = Math.Max(1, MvdiText.DeviceX(cursorX + charWidth, Width) - left);
+        cellH = Math.Max(1, MvdiText.DeviceY(cursorY + charHeight, Height, yExtent) - bottom);
+
+        return true;
+    }
+
     public void Dispose()
     {
         _disposed = true;

@@ -4,7 +4,7 @@ Nine small programs (C, C++, Rust, Python, Node.js, Go, Zig, PHP, Ruby) plus a S
 
 All ten produce a **byte-identical 6709-byte PNG** (MD5 `9a431be59694112d90d9e33297efbe46`) from the same `Examples/telidraw/hello.nap` input. The table below is exhaustive: toolchain, FFI mechanism, build command, runtime setup, and the size of each demo's source file.
 
-`c/ctx.c` is a separate smoke test for the stateful `naplps_ctx_*` API (split append, flush, stepped paint, draw_text, fill_rect, stroke_rect, command_count, put_pixels, reset); its build line is in its own header comment. The table below covers the render-to-PNG demos:
+`c/ctx.c` is a separate smoke test for the stateful `naplps_ctx_*` API (split append, flush, stepped paint, draw_text, fill_rect, stroke_rect, command_count, text pen, put_pixels, reset); its build line is in its own header comment. The table below covers the render-to-PNG demos:
 
 | Language | Tested version | FFI mechanism | Compile step | Runtime setup | Demo LOC |
 |---|---|---|---|---|---|
@@ -298,6 +298,7 @@ Stateful decoder contexts (`naplps_ctx_*`): an opaque handle owning a persistent
 | `naplps_ctx_stroke_rect(ctx, x, y, w, h, color)` | Append a one-pel rectangle outline (hairline focus/cursor border) |
 | `naplps_ctx_framebuffer(ctx, &w, &h, &stride)` | Pinned RGBA8888 pixels, valid for the context lifetime |
 | `naplps_ctx_put_pixels(ctx, x, y, w, h, rgba, stride)` | Store a rectangle of RGBA8888 pixels into the framebuffer, clipped; commands painted later draw over it |
+| `naplps_ctx_text_pen(ctx, &x, &y, &cell_w, &cell_h)` | The text pen (a pixel edge: the field is columns [x, x+cell_w), rows [y-cell_h, y)) and the character field size, for drawing a text cursor |
 
 Error codes (negative return values):
 

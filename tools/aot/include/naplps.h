@@ -314,6 +314,31 @@ NAPLPS_IMPORT int32_t   naplps_ctx_put_pixels(NaplpsCtx ctx, int32_t x, int32_t 
                                               int32_t w, int32_t h,
                                               const uint8_t* rgba, int32_t stride);
 
+/* --- Text pen --- */
+/* Report the text pen and the current character field size in framebuffer pixels -
+ * what a host needs to draw a text cursor at the pen. They are the decoder's, as decoded
+ * through the last appended byte (painting does not move them; a command still withheld
+ * for want of its terminating byte has not moved them yet).
+ *
+ * (*x, *y) is the pen as a pixel EDGE: the lower-left corner of the character field, the
+ * framebuffer's y running down. A character drawn at the pen occupies the field of
+ * columns [x, x + cell_w) and rows [y - cell_h, y), i.e. the cell_h rows just above row
+ * y. The mapping is the one the text engine (the MVDI decoder's) draws the field with:
+ * the pen and the field's far corner (pen + |char size|) are each taken in the decoder's
+ * units (1/16384 of the unit screen) and mapped to pixels, half a pixel rounded up, with
+ * the vertical extent of the display ratio (0.78125 in Prodigy mode, 0.80 otherwise);
+ * cell_w and cell_h are the differences of the two (at least 1), so a field can be a
+ * pixel larger or smaller at one pen than at another. Example: the Prodigy logon page's
+ * ID field, pen at (36/256, 74/256) with a 6/256 x 10/256 field, gives x = 90, y = 302,
+ * cell 15 x 24 - rows 278..301. The field is reported unrotated and unmirrored;
+ * coordinates of a pen off the screen are not clamped.
+ *
+ * Any of the out pointers may be NULL. Returns 0; -3 before the system type is
+ * established (nothing appended yet to a context created without NAPLPS_MODE_PRODIGY),
+ * leaving the outputs untouched; -5 for a bad handle. */
+NAPLPS_IMPORT int32_t   naplps_ctx_text_pen(NaplpsCtx ctx, int32_t* x, int32_t* y,
+                                            int32_t* cell_w, int32_t* cell_h);
+
 #ifdef __cplusplus
 }
 #endif
