@@ -292,6 +292,28 @@ NAPLPS_IMPORT const uint8_t* naplps_ctx_framebuffer(NaplpsCtx ctx,
                                                     int32_t* out_w, int32_t* out_h,
                                                     int32_t* out_stride);
 
+/* Store a rectangle of pixels into the framebuffer: the host writing the picture itself,
+ * for a host that also changes the screen outside the stream (a window restored from a
+ * saved copy, a cursor) and needs the engine's picture to hold what its screen holds.
+ * rgba holds h rows of w pixels, 4 bytes each in the framebuffer's order (R, G, B, A),
+ * the rows stride bytes apart; the first row goes to row y (y running down, as in the
+ * framebuffer) and the first pixel of a row to column x. The rectangle is clipped to the
+ * framebuffer; the part outside it is not read. The bytes are stored as given, alpha
+ * included.
+ *
+ * The pixels are stored at the time of the call. Commands painted afterwards - including
+ * ones already appended and not yet painted - draw over them, and a scroll moves them as
+ * it moves any pixel. Decoder state and the command list are not changed. naplps_ctx_reset
+ * does not keep them (it clears the framebuffer).
+ *
+ * Returns 0, also when the rectangle lies wholly outside the framebuffer; -3 for a NULL
+ * rgba, w or h not positive, a stride less than w * 4, a buffer of more than 2 GiB, or
+ * before the system type is established (nothing appended yet to a context created
+ * without NAPLPS_MODE_PRODIGY: no framebuffer to store into); -5 for a bad handle. */
+NAPLPS_IMPORT int32_t   naplps_ctx_put_pixels(NaplpsCtx ctx, int32_t x, int32_t y,
+                                              int32_t w, int32_t h,
+                                              const uint8_t* rgba, int32_t stride);
+
 #ifdef __cplusplus
 }
 #endif
