@@ -145,6 +145,8 @@ public static class Player
               this.rate = 1;
               this.loop = false;   // deliberately off: a looping animation is hard to read
               this.timer = null;
+              this.run = 0;        // counts plays, so the timer chain of an earlier play stops
+              this.ended = false;  // true after a play ran to its last frame
 
               // Seeks are async and a drag fires input events far faster than they complete, so
               // they have to be serialised: a newer seek supersedes whatever is still running.
@@ -185,8 +187,16 @@ public static class Player
               }
 
               this.bind();
-              await this.seek(0);
-              this.play();
+
+              // ?frame=N opens the page on frame N (counted from 1, as the readout counts) and
+              // does not start the play.
+              const want = parseInt(new URLSearchParams(location.search).get('frame'), 10);
+              if (want >= 1) {
+                await this.seek(want - 1);
+              } else {
+                await this.seek(0);
+                this.play();
+              }
             }
 
             async bitmap(i) {
@@ -216,6 +226,7 @@ public static class Player
             // only their changed rectangle.
             async seek(target) {
               target = Math.max(0, Math.min(this.total - 1, target));
+              this.ended = false;
 
               const token = ++this.seekToken;
               const run = (async () => {
@@ -283,6 +294,31 @@ public static class Player
               this.time.textContent = elapsed.toFixed(1) + 's / ' + this.duration.toFixed(1) + 's';
               this.playBtn.textContent = this.playing ? '⏸ Pause' : '▶ Play';
               this.playBtn.setAttribute('aria-label', this.playing ? 'Pause' : 'Play');
+              this.link();
+            }
+
+            // Keeps ?frame=N in the address while a frame is held, so the address can be copied
+            // as a link to that frame. A play, and the stop at the end of a play, take it out.
+            // The write waits for a pause in the input: a browser allows only so many address
+            // changes in a given time, and a drag or a held key makes more than that.
+            link() {
+              clearTimeout(this.linkTimer);
+              this.linkTimer = setTimeout(() => {
+                const url = new URL(location.href);
+                if (this.playing || this.ended || this.index < 0) { url.searchParams.delete('frame'); }
+                else { url.searchParams.set('frame', this.index + 1); }
+                if (url.href === location.href) { return; }
+                try { history.replaceState(history.state, '', url); } catch (e) { /* the link is a convenience */ }
+              }, 250);
+            }
+
+            // One frame forward or back from the keyboard. A paused page stays paused. A playing
+            // page keeps playing from the new frame, so the right arrow ends a long WAIT at once.
+            async nudge(delta) {
+              const resume = this.playing && this.index + delta >= 0 && this.index + delta < this.total;
+              this.pause();
+              await this.seek(this.index + delta);
+              if (resume) { this.play(); }
             }
 
             play() {
@@ -293,6 +329,7 @@ public static class Player
               if (this.index >= this.total - 1) { this.seek(0); }
 
               this.playing = true;
+              const run = ++this.run;
               this.sync();
 
               // Playback follows a clock, not a timer for each frame. A timer for each frame adds
@@ -308,7 +345,7 @@ public static class Player
               };
 
               const tick = () => {
-                if (!this.playing) { return; }
+                if (!this.playing || run !== this.run) { return; }
 
                 const shown = Math.max(0, this.index);
 
@@ -319,7 +356,7 @@ public static class Player
                 }
 
                 this.timer = setTimeout(async () => {
-                  if (!this.playing) { return; }
+                  if (!this.playing || run !== this.run) { return; }
 
                   const at = Math.max(0, this.index);
 
@@ -332,7 +369,7 @@ public static class Player
                   }
 
                   if (at + 1 >= this.total) {
-                    if (!this.loop) { this.pause(); return; }
+                    if (!this.loop) { this.ended = true; this.pause(); return; }
                     await this.seek(0);
                     this.clockRate = 0;
                   } else {
@@ -399,8 +436,8 @@ public static class Player
               document.addEventListener('keydown', async e => {
                 if (e.target.matches('input, select, textarea')) { return; }
                 if (e.key === ' ') { e.preventDefault(); this.playing ? this.pause() : this.play(); }
-                else if (e.key === 'ArrowLeft') { e.preventDefault(); this.pause(); await this.seek(this.index - 1); }
-                else if (e.key === 'ArrowRight') { e.preventDefault(); this.pause(); await this.seek(this.index + 1); }
+                else if (e.key === 'ArrowLeft') { e.preventDefault(); await this.nudge(-1); }
+                else if (e.key === 'ArrowRight') { e.preventDefault(); await this.nudge(1); }
                 else if (e.key === 'Home') { e.preventDefault(); this.pause(); await this.seek(0); }
                 else if (e.key === 'End') { e.preventDefault(); this.pause(); await this.seek(this.total - 1); }
               });
