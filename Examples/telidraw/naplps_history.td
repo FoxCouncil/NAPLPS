@@ -1837,7 +1837,7 @@ color white
 move 0.10 0.428
 text "FAT-like object archive" 0.0145 0.022
 
-color forest
+color navy
 rect-set 0.075 0.295 0.18 0.095
 color green
 rect-set-outline 0.075 0.295 0.18 0.095
@@ -1848,7 +1848,7 @@ color white
 move 0.09 0.312
 text "Objects" 0.0145 0.022
 
-color forest
+color navy
 rect-set 0.275 0.295 0.18 0.095
 color green
 rect-set-outline 0.275 0.295 0.18 0.095
@@ -1880,17 +1880,17 @@ color white
 move 0.52 0.49
 text "2014: Jim Carpenter" 0.020 0.031
 move 0.52 0.44
-text "cracked STAGE.DAT &" 0.020 0.031
+text "cracked STAGE.DAT." 0.020 0.031
 move 0.52 0.39
-text "built CREDO + GCU to" 0.020 0.031
+text "Later, CREDO + GCU" 0.020 0.031
 move 0.52 0.34
-text "edit Prodigy NAPLPS." 0.020 0.031
+text "hit archive.org." 0.020 0.031
 
 color cyan
 move 0.52 0.26
 text "LIVE SERVER REVIVAL" 0.020 0.032
 
-color silver
+color white
 move 0.52 0.20
 text "Phillip Heller rebuilt" 0.019 0.030
 move 0.52 0.15
