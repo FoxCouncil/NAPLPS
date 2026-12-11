@@ -38,8 +38,11 @@ public class StreamSessionPerfTests
         return System.IO.File.ReadAllBytes(path);
     }
 
-    /// <summary>Blink one cell <paramref name="ticks"/> times and return the per-tick
-    /// milliseconds, discarding the first tick as warmup.</summary>
+    /// <summary>Blink one cell <paramref name="ticks"/> times and return the median tick in
+    /// milliseconds, discarding the first tick as warmup. A tick takes about 0.02 ms, so one
+    /// preemption by the scheduler is longer than all the ticks together: a mean then measures
+    /// the machine's load, not the session. A replay-based Append slows every tick, and the
+    /// median shows that as well as the mean did.</summary>
     private static double BlinkCostMs(byte[]? preload, int ticks)
     {
         using var session = new NaplpsStreamSession(W, H, prodigy: true);
@@ -54,16 +57,26 @@ public class StreamSessionPerfTests
         var first = session.FillRect(0.25, 0.5, 1.0 / 40, 0.0390625, 6);
         session.ExecTo(first - 1);
 
-        var sw = Stopwatch.StartNew();
+        var timings = new double[ticks];
         for (var i = 0; i < ticks; i++)
         {
+            var sw = Stopwatch.StartNew();
             var count = session.FillRect(0.25, 0.5, 1.0 / 40, 0.0390625, (i % 2 == 0) ? 0 : 6);
             session.ExecTo(count - 1);
+            sw.Stop();
+            timings[i] = sw.Elapsed.TotalMilliseconds;
         }
 
-        sw.Stop();
+        Array.Sort(timings);
 
-        return sw.Elapsed.TotalMilliseconds / ticks;
+        return timings[ticks / 2];
+    }
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var sorted = values.OrderBy(v => v).ToArray();
+
+        return sorted[sorted.Length / 2];
     }
 
     /// <summary>The discriminating gate: the SAME transient paint, onto an empty session
@@ -78,8 +91,17 @@ public class StreamSessionPerfTests
         BlinkCostMs(null, 4); // warm the JIT for both paths
         BlinkCostMs(page, 2);
 
-        var empty = BlinkCostMs(null, 40);
-        var loaded = BlinkCostMs(page, 40);
+        // The two cases are measured in turn, several times, and each keeps its best round, so
+        // a busy moment of the machine does not fall on one case only.
+        var empty = double.MaxValue;
+        var loaded = double.MaxValue;
+
+        for (var round = 0; round < 5; round++)
+        {
+            empty = Math.Min(empty, BlinkCostMs(null, 200));
+            loaded = Math.Min(loaded, BlinkCostMs(page, 200));
+        }
+
         var ratio = loaded / empty;
 
         Console.WriteLine($"page: canada1.nap ({page.Length} bytes)");
@@ -117,8 +139,9 @@ public class StreamSessionPerfTests
         }
 
         var q = ticks / 4;
-        var first = timings.Skip(1).Take(q).Average();
-        var last = timings.Skip(ticks - q).Average();
+        // Medians, for the reason given at BlinkCostMs: one preempted tick must not decide.
+        var first = Median(timings.Skip(1).Take(q));
+        var last = Median(timings.Skip(ticks - q));
         var ratio = last / first;
 
         Console.WriteLine($"ticks: {ticks}, commands after: {session.CommandCount}");
