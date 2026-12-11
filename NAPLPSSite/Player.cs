@@ -16,6 +16,11 @@ namespace NAPLPSSite;
 /// composited canvas; a bounded number of those are kept so a drag on a multi-thousand-frame file
 /// does not have to replay the whole animation to move one frame.
 ///
+/// A frame is a change to the frame before it, so a seek has to compose every frame on the way.
+/// That is done on a canvas that is not on the page, after the frames on the way are decoded
+/// together, and the page gets the finished target frame in one copy. The frames between are
+/// never shown.
+///
 /// Seeks are serialised. A drag emits input events far faster than an async seek completes, and
 /// letting them interleave corrupts both the canvas and the frame index.
 /// </summary>
@@ -135,7 +140,10 @@ public static class Player
               this.root = root;
               this.src = root.dataset.src;
               this.canvas = root.querySelector('canvas');
-              this.ctx = this.canvas.getContext('2d', { willReadFrequently: false });
+              this.view = this.canvas.getContext('2d', { willReadFrequently: false });
+              // Frames are composed here, off the page. present() copies the result to the page.
+              this.work = document.createElement('canvas');
+              this.ctx = this.work.getContext('2d', { willReadFrequently: false });
               this.bitmaps = [];
               this.index = -1;
               this.playing = false;
@@ -169,7 +177,10 @@ public static class Player
 
               this.canvas.width = this.apng.width;
               this.canvas.height = this.apng.height;
+              this.work.width = this.apng.width;
+              this.work.height = this.apng.height;
               this.ctx.imageSmoothingEnabled = false;
+              this.view.imageSmoothingEnabled = false;
 
               this.total = this.apng.frames.length;
               this.duration = this.apng.frames.reduce((s, f) => s + (f.dn / f.dd), 0);
@@ -207,15 +218,34 @@ public static class Player
               return this.bitmaps[i];
             }
 
-            // Draws one frame on top of the current canvas, honouring its blend and dispose ops.
-            async step(i) {
+            // Decodes frames first to last together. The browser decodes them side by side,
+            // which a loop that waits for each frame in turn does not let it do.
+            async decode(first, last, live) {
+              const batch = 256;
+
+              for (let i = first; i <= last && live(); i += batch) {
+                const jobs = [];
+                for (let j = i; j <= last && j < i + batch; j++) { jobs.push(this.bitmap(j)); }
+                await Promise.all(jobs);
+              }
+            }
+
+            // Copies the composed frame to the canvas on the page.
+            present() {
+              this.view.clearRect(0, 0, this.canvas.width, this.canvas.height);
+              this.view.drawImage(this.work, 0, 0);
+            }
+
+            // Draws one decoded frame on top of the composed picture, honouring its blend and
+            // dispose ops.
+            step(i) {
               const f = this.apng.frames[i];
               let saved = null;
 
               if (f.dispose === 2) { saved = this.ctx.getImageData(f.x, f.y, f.w, f.h); }
               if (f.blend === 0) { this.ctx.clearRect(f.x, f.y, f.w, f.h); }
 
-              this.ctx.drawImage(await this.bitmap(i), f.x, f.y);
+              this.ctx.drawImage(this.bitmaps[i], f.x, f.y);
 
               if (f.dispose === 1) { this.ctx.clearRect(f.x, f.y, f.w, f.h); }
               else if (f.dispose === 2 && saved) { this.ctx.putImageData(saved, f.x, f.y); }
@@ -247,18 +277,21 @@ public static class Player
                   }
                 }
 
+                await this.decode(this.index + 1, target, () => token === this.seekToken);
+
+                // A newer seek arrived while the frames were decoded. Nothing is composed yet,
+                // so the canvas and the index still agree, and the newer seek starts from them.
+                if (token !== this.seekToken) { return; }
+
                 for (let i = this.index + 1; i <= target; i++) {
-                  await this.step(i);
+                  this.step(i);
                   this.index = i;
 
-                  // A newer seek arrived mid-replay; stop here and let it take over from wherever
-                  // the canvas actually is, which stays consistent because index tracks each step.
-                  if (token !== this.seekToken) { return; }
-
-                  await this.snapshot(i);
+                  this.snapshot(i);
                 }
 
                 this.index = target;
+                this.present();
                 this.sync();
               })();
 
@@ -274,11 +307,17 @@ public static class Player
               return best;
             }
 
-            async snapshot(i) {
+            // A snapshot is a canvas, filled by one copy. createImageBitmap of the canvas took
+            // about 47 ms each in WebKit, which was most of the time of a long seek.
+            snapshot(i) {
               if (this.keyInterval <= 0 || i % this.keyInterval !== 0 || this.keys.has(i)) { return; }
 
               try {
-                this.keys.set(i, await createImageBitmap(this.canvas));
+                const key = document.createElement('canvas');
+                key.width = this.work.width;
+                key.height = this.work.height;
+                key.getContext('2d').drawImage(this.work, 0, 0);
+                this.keys.set(i, key);
               } catch (e) {
                 // Snapshots are an optimisation; losing one only costs replay time.
               }
@@ -414,7 +453,9 @@ public static class Player
               this.scrub.addEventListener('pointerdown', () => { this.dragging = true; this.pause(); });
               this.scrub.addEventListener('pointerup', () => { this.dragging = false; });
               this.scrub.addEventListener('pointercancel', () => { this.dragging = false; });
-              this.scrub.addEventListener('input', () => { this.pause(); this.seek(+this.scrub.value); });
+              // The value is read before pause(): pause() runs sync(), which puts the thumb back on the
+              // present frame unless a pointer drag is on, and a move by the keyboard is not a drag.
+              this.scrub.addEventListener('input', () => { const to = +this.scrub.value; this.pause(); this.seek(to); });
               this.scrub.addEventListener('change', () => { this.dragging = false; this.seek(+this.scrub.value); });
               q('.p-rate').addEventListener('change', e => {
                 const baud = parseInt(e.target.value, 10);
