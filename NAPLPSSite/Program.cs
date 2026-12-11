@@ -57,25 +57,40 @@ var forcedProdigy = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 var renders = new List<RenderInfo>();
 var slugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-foreach (var file in Directory.GetFiles(baselinesDir, "*.apng", SearchOption.AllDirectories).OrderBy(f => f))
+var baselineFiles = Directory.GetFiles(baselinesDir, "*.apng", SearchOption.AllDirectories).OrderBy(f => f).ToArray();
+
+// Decoding each animation for its poster and thumbnail is nearly all of the corpus pass, and one
+// file does not depend on another, so that part runs on every core. The records are then built in
+// file order on one thread, so slugs and the output do not depend on which decode ended first.
+var decoded = new (byte[] Bytes, byte[] Poster, byte[] Thumb, int Width, int Height, uint Frames, Exception? Error)[baselineFiles.Length];
+
+Parallel.For(0, baselineFiles.Length, i =>
 {
-    var rel = Path.GetRelativePath(baselinesDir, file).Replace('\\', '/');
-    var sourceRel = rel[..^".apng".Length];
-    var collection = rel.Contains('/') ? rel[..rel.IndexOf('/')] : "Root";
-
-    var bytes = File.ReadAllBytes(file);
-
-    byte[] poster, thumb;
-    int w, h;
-    uint frames;
+    var data = File.ReadAllBytes(baselineFiles[i]);
 
     try
     {
-        (poster, thumb, w, h, frames) = Assets.RepresentativeFrame(bytes);
+        var (p, t, width, height, count) = Assets.RepresentativeFrame(data);
+        decoded[i] = (data, p, t, width, height, count, null);
     }
     catch (Exception ex)
     {
-        Console.Error.WriteLine($"  skip {rel}: {ex.Message}");
+        decoded[i] = (data, [], [], 0, 0, 0, ex);
+    }
+});
+
+for (int fileIndex = 0; fileIndex < baselineFiles.Length; fileIndex++)
+{
+    var rel = Path.GetRelativePath(baselinesDir, baselineFiles[fileIndex]).Replace('\\', '/');
+    var sourceRel = rel[..^".apng".Length];
+    var collection = rel.Contains('/') ? rel[..rel.IndexOf('/')] : "Root";
+
+    var (bytes, poster, thumb, w, h, frames, error) = decoded[fileIndex];
+    decoded[fileIndex] = default;
+
+    if (error is not null)
+    {
+        Console.Error.WriteLine($"  skip {rel}: {error.Message}");
         continue;
     }
 
@@ -135,6 +150,7 @@ foreach (var commit in git.CommitsTouching(BaselinesRepoPath, history))
 {
     var info = new CommitInfo { Commit = commit, Slug = commit.ShortSha };
     var changed = git.ChangedFiles(commit.Sha, BaselinesRepoPath);
+    var pending = new List<(ChangeInfo Change, byte[] Before, byte[] After)>();
 
     foreach (var repoPath in changed)
     {
@@ -166,31 +182,53 @@ foreach (var commit in git.CommitsTouching(BaselinesRepoPath, history))
         if (before is not null)
         {
             change.BeforeApngAsset = assets.Store(before, "r", ".apng");
-
-            try
-            {
-                var (diff, total, changedFrames, bf, af) = Assets.Compare(before, after);
-                change.DiffPixels = total;
-                change.ChangedFrames = changedFrames;
-                change.BeforeFrames = bf;
-                change.AfterFrames = af;
-
-                if (diff is not null)
-                {
-                    change.DiffAsset = assets.Store(diff, "d", ".png");
-                }
-                else if (total == 0 && bf != af)
-                {
-                    change.Note = "frame count changed; overlapping frames identical";
-                }
-            }
-            catch (Exception ex)
-            {
-                change.Note = $"diff unavailable: {ex.Message}";
-            }
+            pending.Add((change, before, after));
         }
 
         info.Changes.Add(change);
+    }
+
+    // The comparisons of one commit run on every core. Their results are stored afterwards in
+    // the order of the changed files, on one thread.
+    var compared = new (byte[]? Diff, long Total, int ChangedFrames, uint BeforeFrames, uint AfterFrames, Exception? Error)[pending.Count];
+
+    Parallel.For(0, pending.Count, i =>
+    {
+        try
+        {
+            var (diff, total, changedFrames, bf, af) = Assets.Compare(pending[i].Before, pending[i].After);
+            compared[i] = (diff, total, changedFrames, bf, af, null);
+        }
+        catch (Exception ex)
+        {
+            compared[i] = (null, 0, 0, 0, 0, ex);
+        }
+    });
+
+    for (int i = 0; i < pending.Count; i++)
+    {
+        var change = pending[i].Change;
+        var (diff, total, changedFrames, bf, af, error) = compared[i];
+
+        if (error is not null)
+        {
+            change.Note = $"diff unavailable: {error.Message}";
+            continue;
+        }
+
+        change.DiffPixels = total;
+        change.ChangedFrames = changedFrames;
+        change.BeforeFrames = bf;
+        change.AfterFrames = af;
+
+        if (diff is not null)
+        {
+            change.DiffAsset = assets.Store(diff, "d", ".png");
+        }
+        else if (total == 0 && bf != af)
+        {
+            change.Note = "frame count changed; overlapping frames identical";
+        }
     }
 
     info.Changes.Sort((x, y) => y.DiffPixels.CompareTo(x.DiffPixels));
