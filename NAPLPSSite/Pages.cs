@@ -179,7 +179,6 @@ public static class Pages
             sb.AppendLine("<span class='p-time'></span>");
             sb.AppendLine("</div>");
 
-            sb.AppendLine($"<figcaption>Animated PNG &middot; {r.FrameCount:N0} frames &middot; {Html.Bytes(r.ApngBytes)} &middot; plays at the line speed you pick; {NAPLPS.NaplpsBaud.Describe(NAPLPS.NaplpsBaud.Default)} is how it actually arrived &middot; space to play/pause, arrows to step</figcaption>");
             sb.AppendLine("</figure>");
 
             // src is withheld until the tab is first used, so the runtime download is opt-in.
