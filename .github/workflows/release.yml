@@ -1,17 +1,16 @@
-# Standalone-release pipeline: on a v* tag, build, sign, and attach installers to the
-# GitHub Release for both platforms.
+# Standalone-release pipeline: on a v* tag, build the desktop app for both platforms and attach
+# the two zips to the GitHub Release.
 #
-#   macOS   -> Developer ID signed, notarized, stapled .dmg (arm64)
-#   Windows -> Azure Artifact Signing (formerly Trusted Signing) signed Inno Setup
-#              installer (x64; Inno Setup is preinstalled on windows-latest runners)
+#   macOS   -> Telidraw.app (arm64), ad-hoc signed, zipped
+#   Windows -> self-contained win-x64 folder, zipped
 #
-# Both jobs are gated by the "appstore" environment: a human approves each release run
-# before any signing secret is released. All actions are SHA-pinned.
+# Nothing here is signed with a real identity and no secret is read: signing is for the App Store
+# and TestFlight builds only (macos.yml and ios.yml). The Mac app carries an ad-hoc signature
+# because an arm64 Mac does not run code that has none.
 #
-# workflow_dispatch runs the same signing path without cutting a release: it takes a version
-# instead of reading the tag, and the result is uploaded as a build artifact rather than
-# published. That is the only way to exercise Azure signing at all - the federated credential is
-# OIDC scoped to the `appstore` environment, so the token exists only inside a run here.
+# workflow_dispatch runs the same build without cutting a release: it takes a version for the file
+# names, and the result is uploaded as a build artifact rather than published. All actions are
+# SHA-pinned.
 name: Release
 
 on:
@@ -20,92 +19,52 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to stamp the build with (no leading v)'
+        description: 'Version for the file names (no leading v)'
         required: true
         default: '0.0.0-test'
       platform:
         description: 'Which side to build'
         required: true
-        default: 'windows'
+        default: 'both'
         type: choice
         options: [windows, macos, both]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   macos:
-    name: macOS (notarized dmg)
+    name: macOS (zip)
     runs-on: macos-15
-    environment: appstore
     if: github.event_name == 'push' || inputs.platform == 'macos' || inputs.platform == 'both'
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           dotnet-version: 10.0.x
 
-      # A manual run has no tag to read the version from.
+      # A manual run has no tag to read the version from. The version goes to the script through
+      # the environment, not into its text, so a typed value cannot become part of a command.
       - name: Resolve version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "VERSION=${{ inputs.version }}" >> "$GITHUB_ENV"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "VERSION=$INPUT_VERSION" >> "$GITHUB_ENV"
           else
             echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           fi
 
-      - name: Import Developer ID certificate
-        env:
-          DEVID_CERT_P12: ${{ secrets.DEVID_CERT_P12 }}
-          DEVID_CERT_PASSWORD: ${{ secrets.DEVID_CERT_PASSWORD }}
-        run: |
-          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
-          KEYCHAIN_PASSWORD="$(uuidgen)"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          printf '%s' "$DEVID_CERT_P12" | base64 -d > "$RUNNER_TEMP/devid.p12"
-          security import "$RUNNER_TEMP/devid.p12" -k "$KEYCHAIN" -P "$DEVID_CERT_PASSWORD" -T /usr/bin/codesign
-          rm -f "$RUNNER_TEMP/devid.p12"
-          bash .github/scripts/mask-signing-identities.sh "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN" "$HOME/Library/Keychains/login.keychain-db"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+      - name: Build app bundle
+        run: bash macos/build-app.sh "$RUNNER_TEMP/Telidraw.app"
 
-      - name: Build Developer ID signed app
-        run: DEVID=1 bash macos/build-app.sh "$RUNNER_TEMP/Telidraw.app"
-
-      - name: Notarize and staple app
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      - name: Zip bundle
         run: |
-          printf '%s' "$ASC_KEY_P8" | base64 -d > "$RUNNER_TEMP/AuthKey.p8"
-          ditto -c -k --keepParent "$RUNNER_TEMP/Telidraw.app" "$RUNNER_TEMP/Telidraw-notarize.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/Telidraw-notarize.zip" \
-            --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
-            --wait --timeout 30m
-          xcrun stapler staple "$RUNNER_TEMP/Telidraw.app"
-
-      - name: Package, sign, notarize, and staple dmg
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        run: |
-          DMG="$RUNNER_TEMP/Telidraw-$VERSION-macos-arm64.dmg"
-          STAGE="$RUNNER_TEMP/dmg-stage"
-          mkdir -p "$STAGE"
-          cp -R "$RUNNER_TEMP/Telidraw.app" "$STAGE/"
-          ln -s /Applications "$STAGE/Applications"
-          hdiutil create -volname "Telidraw" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
-          SIGN_ID="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
-          codesign --force --timestamp --sign "$SIGN_ID" "$DMG"
-          xcrun notarytool submit "$DMG" \
-            --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
-            --wait --timeout 30m
-          xcrun stapler staple "$DMG"
-          rm -f "$RUNNER_TEMP/AuthKey.p8"
-          echo "DMG=$DMG" >> "$GITHUB_ENV"
+          ZIP="$RUNNER_TEMP/Telidraw-$VERSION-macos-arm64.zip"
+          ditto -c -k --keepParent "$RUNNER_TEMP/Telidraw.app" "$ZIP"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
 
       - name: Attach to GitHub Release
         if: github.event_name == 'push'
@@ -113,26 +72,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes 2>/dev/null || true
-          gh release upload "$GITHUB_REF_NAME" "$DMG" --clobber
+          gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber
 
-      # Manual runs prove the signing path without publishing anything.
-      - name: Upload dmg as artifact
+      # Manual runs prove the build without publishing anything.
+      - name: Upload zip as artifact
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: macos-dmg
-          path: ${{ env.DMG }}
+          name: macos-zip
+          path: ${{ env.ZIP }}
           if-no-files-found: error
           retention-days: 7
 
   windows:
-    name: Windows (signed installer)
+    name: Windows (zip)
     runs-on: windows-latest
-    environment: appstore
     if: github.event_name == 'push' || inputs.platform == 'windows' || inputs.platform == 'both'
     permissions:
       contents: write
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -142,74 +99,23 @@ jobs:
       # A manual run has no tag to read the version from.
       - name: Resolve version
         shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          $v = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.version }}' }
+          $v = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $env:INPUT_VERSION }
                else { $env:GITHUB_REF_NAME -replace '^v', '' }
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Publish app (win-x64, self-contained)
-        run: dotnet publish Telidraw/Telidraw.csproj -c Release -f net10.0 -r win-x64 --self-contained true -p:PublishSingleFile=false -o "${{ runner.temp }}\publish"
+        run: dotnet publish Telidraw/Telidraw.csproj -c Release -f net10.0 -r win-x64 --self-contained true -p:PublishSingleFile=false -o "${{ runner.temp }}\Telidraw"
 
-      - uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3.0.0
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      # Sign the app executable before it is packed into the installer.
-      - name: Sign application executable
-        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: ${{ secrets.AZURE_TS_ENDPOINT }}
-          trusted-signing-account-name: ${{ secrets.AZURE_TS_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_TS_PROFILE }}
-          files-folder: ${{ runner.temp }}\publish
-          files-folder-filter: exe
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
-
-      - name: Build installer
+      # The zip holds one folder, Telidraw, so that it does not unpack into a heap of loose files.
+      - name: Zip app folder
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" `
-            "/DMyAppVersion=$env:VERSION" `
-            "/DPublishDir=${{ runner.temp }}\publish" `
-            "/O${{ runner.temp }}\installer" `
-            windows\installer.iss
-
-      # Second pass: sign the installer itself.
-      - name: Sign installer
-        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: ${{ secrets.AZURE_TS_ENDPOINT }}
-          trusted-signing-account-name: ${{ secrets.AZURE_TS_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_TS_PROFILE }}
-          files-folder: ${{ runner.temp }}\installer
-          files-folder-filter: exe
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
-
-      # Naming happens for both paths; only publishing is tag-only.
-      - name: Name the installer
-        shell: pwsh
-        run: |
-          $out = "${{ runner.temp }}\installer\Telidraw-Setup.exe"
-          $final = "${{ runner.temp }}\installer\Telidraw-$env:VERSION-windows-x64-Setup.exe"
-          Move-Item $out $final
-          "INSTALLER=$final" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      # Proves the signature actually took, rather than trusting the signing step's exit code.
-      - name: Verify signature
-        shell: pwsh
-        run: |
-          $sig = Get-AuthenticodeSignature $env:INSTALLER
-          "Status : $($sig.Status)"
-          "Signer : $($sig.SignerCertificate.Subject)"
-          "Issuer : $($sig.SignerCertificate.Issuer)"
-          "Stamp  : $($sig.TimeStamperCertificate.Subject)"
-          if ($sig.Status -ne 'Valid') { throw "installer signature is $($sig.Status), expected Valid" }
+          $zip = "${{ runner.temp }}\Telidraw-$env:VERSION-windows-x64.zip"
+          Compress-Archive -Path "${{ runner.temp }}\Telidraw" -DestinationPath $zip
+          "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Attach to GitHub Release
         if: github.event_name == 'push'
@@ -219,14 +125,14 @@ jobs:
         run: |
           gh release create $env:GITHUB_REF_NAME --title $env:GITHUB_REF_NAME --generate-notes 2>$null
           if ($LASTEXITCODE -ne 0) { $global:LASTEXITCODE = 0 }
-          gh release upload $env:GITHUB_REF_NAME $env:INSTALLER --clobber
+          gh release upload $env:GITHUB_REF_NAME $env:ZIP --clobber
 
-      # Manual runs prove the signing path without publishing anything.
-      - name: Upload installer as artifact
+      # Manual runs prove the build without publishing anything.
+      - name: Upload zip as artifact
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: windows-installer
-          path: ${{ env.INSTALLER }}
+          name: windows-zip
+          path: ${{ env.ZIP }}
           if-no-files-found: error
           retention-days: 7
