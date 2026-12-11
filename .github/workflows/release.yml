@@ -196,7 +196,9 @@ jobs:
           ./Telidraw/Telidraw info "$GITHUB_WORKSPACE/Examples/bb8.nap"
           ./Telidraw/Telidraw export "$GITHUB_WORKSPACE/Examples/bb8.nap" "$RUNNER_TEMP/bb8.png"
           test "$(head -c 8 "$RUNNER_TEMP/bb8.png" | od -An -tx1 | tr -d ' \n')" = "89504e470d0a1a0a"
-          command -v xvfb-run > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq xvfb; }
+          # libfontconfig1 is the one system library the window needs that a bare Ubuntu does not
+          # have (found on a clean Ubuntu 26.04: without it Skia does not load and the app stops).
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libfontconfig1
           code=0
           xvfb-run -a timeout 15 ./Telidraw/Telidraw || code=$?
           echo "window run ended with $code (124 = still up after 15 s)"
