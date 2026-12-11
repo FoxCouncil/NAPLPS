@@ -71,11 +71,11 @@ proc chapter_header(bar_color, accent_color) {
 }
 
 proc pause_ticks(n) {
-  // Emit spec-valid 7-bit WAIT (61 92 74 = 0x3D 0x5C 0x4A) bracketed by SO/SI
+  // Emit spec-valid 7-bit WAIT (61 92 69 = 0x3D 0x5C 0x45, 0.5 s) bracketed by SO/SI
   // so 0x5C is parsed as PDI fixed-format byte, not ASCII '\'.
   SO
   repeat n {
-    raw 61 92 74
+    raw 61 92 69
   }
   SI
 }
