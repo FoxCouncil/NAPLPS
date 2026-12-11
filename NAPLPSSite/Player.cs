@@ -208,6 +208,10 @@ public static class Player
                 await this.seek(0);
                 this.play();
               }
+
+              // Decode the rest of the file now, in the background, so that a later seek to any
+              // frame finds its frames decoded and has only to compose them.
+              this.decode(0, this.total - 1, () => true).catch(() => { /* a seek decodes what it needs */ });
             }
 
             async bitmap(i) {
