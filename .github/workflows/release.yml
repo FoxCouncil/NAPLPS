@@ -1,16 +1,19 @@
-# Standalone-release pipeline: on a v* tag, build the desktop app for both platforms and attach
-# the two zips to the GitHub Release.
+# Standalone-release pipeline: on a v* tag, build the desktop app for each platform and attach
+# the archives to the GitHub Release.
 #
 #   macOS   -> Telidraw.app (arm64), ad-hoc signed, zipped
 #   Windows -> self-contained win-x64 folder, zipped
+#   Linux   -> self-contained folder for x64 and for arm64, each a tar.gz (a zip made on Linux
+#              and opened elsewhere loses the executable bit; a tar does not)
 #
 # Nothing here is signed with a real identity and no secret is read: signing is for the App Store
 # and TestFlight builds only (macos.yml and ios.yml). The Mac app carries an ad-hoc signature
 # because an arm64 Mac does not run code that has none.
 #
 # workflow_dispatch runs the same build without cutting a release: it takes a version for the file
-# names, and the result is uploaded as a build artifact rather than published. All actions are
-# SHA-pinned.
+# names, and the result is uploaded as a build artifact rather than published. The Linux job can
+# also add its archives to a release that exists already (input attach_to): it then builds the
+# source of that tag, not of the branch. All actions are SHA-pinned.
 name: Release
 
 on:
@@ -25,9 +28,13 @@ on:
       platform:
         description: 'Which side to build'
         required: true
-        default: 'both'
+        default: 'all'
         type: choice
-        options: [windows, macos, both]
+        options: [windows, macos, linux, all]
+      attach_to:
+        description: 'Linux only: tag of an existing release to build and add the archives to (empty: artifact only)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -36,7 +43,7 @@ jobs:
   macos:
     name: macOS (zip)
     runs-on: macos-15
-    if: github.event_name == 'push' || inputs.platform == 'macos' || inputs.platform == 'both'
+    if: github.event_name == 'push' || inputs.platform == 'macos' || inputs.platform == 'all'
     permissions:
       contents: write
     steps:
@@ -87,7 +94,7 @@ jobs:
   windows:
     name: Windows (zip)
     runs-on: windows-latest
-    if: github.event_name == 'push' || inputs.platform == 'windows' || inputs.platform == 'both'
+    if: github.event_name == 'push' || inputs.platform == 'windows' || inputs.platform == 'all'
     permissions:
       contents: write
     steps:
@@ -134,5 +141,87 @@ jobs:
         with:
           name: windows-zip
           path: ${{ env.ZIP }}
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Linux (${{ matrix.rid }} tar.gz)
+    runs-on: ${{ matrix.os }}
+    if: github.event_name == 'push' || inputs.platform == 'linux' || inputs.platform == 'all'
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each architecture builds on a runner of its own kind, so the test step below runs the
+        # real binary and not an emulation of it.
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.attach_to || github.ref }}
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.x
+
+      # RELEASE_TAG is the release that gets the archive: the pushed tag, or attach_to on a manual
+      # run, or nothing. Typed values go through the environment, not into the script text.
+      - name: Resolve version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_ATTACH_TO: ${{ inputs.attach_to }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+            echo "RELEASE_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+          elif [ -n "$INPUT_ATTACH_TO" ]; then
+            echo "VERSION=${INPUT_ATTACH_TO#v}" >> "$GITHUB_ENV"
+            echo "RELEASE_TAG=$INPUT_ATTACH_TO" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=$INPUT_VERSION" >> "$GITHUB_ENV"
+          fi
+
+      - name: Publish app (${{ matrix.rid }}, self-contained)
+        run: dotnet publish Telidraw/Telidraw.csproj -c Release -f net10.0 -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=false -o "$RUNNER_TEMP/Telidraw"
+
+      # The archive is not published unless the binary in it runs here: the command line draws a
+      # corpus page to a PNG, and the window stays up for 15 seconds on a virtual display.
+      - name: Test the published app
+        run: |
+          cd "$RUNNER_TEMP"
+          ./Telidraw/Telidraw info "$GITHUB_WORKSPACE/Examples/bb8.nap"
+          ./Telidraw/Telidraw export "$GITHUB_WORKSPACE/Examples/bb8.nap" "$RUNNER_TEMP/bb8.png"
+          test "$(head -c 8 "$RUNNER_TEMP/bb8.png" | od -An -tx1 | tr -d ' \n')" = "89504e470d0a1a0a"
+          command -v xvfb-run > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq xvfb; }
+          code=0
+          xvfb-run -a timeout 15 ./Telidraw/Telidraw || code=$?
+          echo "window run ended with $code (124 = still up after 15 s)"
+          test "$code" = "124"
+
+      - name: Pack
+        run: |
+          TAR="$RUNNER_TEMP/Telidraw-$VERSION-${{ matrix.rid }}.tar.gz"
+          tar -czf "$TAR" -C "$RUNNER_TEMP" Telidraw
+          echo "TAR=$TAR" >> "$GITHUB_ENV"
+
+      - name: Attach to GitHub Release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --generate-notes 2>/dev/null || true
+          gh release upload "$RELEASE_TAG" "$TAR" --clobber
+
+      # Manual runs without attach_to prove the build without publishing anything.
+      - name: Upload tar.gz as artifact
+        if: env.RELEASE_TAG == ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.rid }}-tar
+          path: ${{ env.TAR }}
           if-no-files-found: error
           retention-days: 7
