@@ -145,7 +145,7 @@ if [ "$MAS" = "1" ]; then
   # Team-ID-scoped application-identifier because App Store validation cross-checks the
   # codesign entitlements against the embedded provisioning profiles.
   ENT="$(mktemp -d)"
-  write_entitlements() { # <out-file> <bundle-id> <file-access> [jit]
+  write_entitlements() { # <out-file> <bundle-id> <file-access> [jit] [network]
     cat > "$1" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -158,9 +158,16 @@ EOF
     if [ "${4:-}" = "jit" ]; then
       echo '  <key>com.apple.security.cs.allow-jit</key><true/>' >> "$1"
     fi
+    # The sandbox refuses every socket without these: connect() and listen() fail with
+    # "Operation not permitted". The app connects to a NAPLPS feed (TCP or WebSocket), sends a
+    # document over TCP and can listen for one, and it fetches examples over HTTPS.
+    if [ "${5:-}" = "network" ]; then
+      echo '  <key>com.apple.security.network.client</key><true/>' >> "$1"
+      echo '  <key>com.apple.security.network.server</key><true/>' >> "$1"
+    fi
     printf '</dict></plist>\n' >> "$1"
   }
-  write_entitlements "$ENT/app.entitlements"       com.foxcouncil.telidraw           files.user-selected.read-write jit
+  write_entitlements "$ENT/app.entitlements"       com.foxcouncil.telidraw           files.user-selected.read-write jit network
   write_entitlements "$ENT/quicklook.entitlements" com.foxcouncil.telidraw.quicklook files.user-selected.read-only
   write_entitlements "$ENT/preview.entitlements"   com.foxcouncil.telidraw.preview   files.user-selected.read-only
 
