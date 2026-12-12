@@ -240,6 +240,7 @@ foreach (var commit in git.CommitsTouching(BaselinesRepoPath, history))
 
 Pages.WriteStyle(outDir);
 Pages.WritePlayer(outDir);
+Pages.WritePrivacy(outDir, baseUrl, builtSha, builtAt);
 Home.Write(outDir, baseUrl, repo, renders, builtSha, builtAt);
 Pages.WriteGallery(outDir, baseUrl, renders, commits, builtSha, builtAt);
 Pages.WriteRenderPages(outDir, baseUrl, renders, builtSha, builtAt);

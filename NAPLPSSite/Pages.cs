@@ -369,6 +369,7 @@ public static class Pages
         sb.AppendLine($"<url><loc>{b}/index.html</loc><lastmod>{today}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>");
         sb.AppendLine($"<url><loc>{b}/gallery/index.html</loc><lastmod>{today}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>");
         sb.AppendLine($"<url><loc>{b}/changes/index.html</loc><lastmod>{today}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>");
+        sb.AppendLine($"<url><loc>{b}/privacy/index.html</loc><lastmod>{today}</lastmod><changefreq>yearly</changefreq><priority>0.3</priority></url>");
 
         foreach (var r in renders)
         {
@@ -419,6 +420,33 @@ public static class Pages
 
         sb.AppendLine("</channel></rss>");
         Write(root, "feed.xml", sb.ToString());
+    }
+
+    /// <summary>
+    /// The privacy policy, at /privacy/. The App Store asks every app for the address of one.
+    /// </summary>
+    public static void WritePrivacy(string root, string baseUrl, string sha, DateTimeOffset at)
+    {
+        const string description = "Telidraw collects no data and tracks nothing.";
+
+        var sb = new StringBuilder();
+        sb.Append(Html.Head($"Privacy | {Html.SiteName}", description, "privacy/index.html", baseUrl, null, 1));
+
+        sb.AppendLine("<h1>Privacy</h1>");
+        sb.AppendLine("<p class='lede'>Telidraw tracks nothing.</p>");
+
+        sb.AppendLine("<h2>The apps</h2>");
+        sb.AppendLine("<p>Telidraw for iPad, Mac, Windows and Linux collects no data. It has no accounts, no analytics, no advertising and no tracking. It sends nothing about you to us or to anyone else. Your pictures stay on your device.</p>");
+        sb.AppendLine("<p>The app uses the network only when you ask it to: when you open an example from this site, or when you connect to a NAPLPS server. A server that you connect to sees your IP address, as any server on the internet does.</p>");
+
+        sb.AppendLine("<h2>This site</h2>");
+        sb.AppendLine("<p>telidraw.com sets no cookies and runs no analytics or tracking scripts. The site, the source code and the downloads are all hosted on GitHub. GitHub may log your IP address when you visit, as its privacy statement describes: <a href='https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement'>GitHub General Privacy Statement</a>.</p>");
+
+        sb.AppendLine("<h2>Contact</h2>");
+        sb.AppendLine("<p>Questions: <a href='https://github.com/FoxCouncil/NAPLPS/issues'>github.com/FoxCouncil/NAPLPS/issues</a>.</p>");
+
+        sb.Append(Html.Foot(sha, at));
+        Write(root, "privacy/index.html", sb.ToString());
     }
 
     public static void WritePlayer(string root)
