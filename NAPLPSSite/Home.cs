@@ -91,7 +91,7 @@ public static class Home
         sb.AppendLine(body);
         sb.AppendLine("</article>");
 
-        sb.Append(Html.Foot(sha, at));
+        sb.Append(Html.Foot(sha, at, 0));
         Pages.WriteFile(root, "index.html", sb.ToString());
 
         Console.WriteLine($"home   : README.md rendered, {Html.Bytes(Encoding.UTF8.GetByteCount(body))} of HTML");

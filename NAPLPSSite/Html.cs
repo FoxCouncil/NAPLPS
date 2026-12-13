@@ -90,13 +90,14 @@ public static class Html
         return sb.ToString();
     }
 
-    public static string Foot(string builtSha, DateTimeOffset builtAt)
+    public static string Foot(string builtSha, DateTimeOffset builtAt, int depth)
     {
+        var up = depth == 0 ? "" : string.Concat(Enumerable.Repeat("../", depth));
         var sb = new StringBuilder();
         sb.AppendLine("</main>");
         sb.AppendLine("<footer class='site'>");
         sb.AppendLine($"<p>Built from <code>{Encode(builtSha[..Math.Min(8, builtSha.Length)])}</code> on {builtAt:yyyy-MM-dd}. "
-                    + "Artwork belongs to its original authors.</p>");
+                    + $"Artwork belongs to its original authors. <a href='{up}privacy/'>Privacy</a></p>");
         sb.AppendLine("</footer>");
         sb.AppendLine("<!-- Yip, Fox loves you! -->");
         sb.AppendLine("</body>");

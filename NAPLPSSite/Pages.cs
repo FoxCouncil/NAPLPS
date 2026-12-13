@@ -118,7 +118,7 @@ public static class Pages
             </script>
             """);
 
-        sb.Append(Html.Foot(sha, at));
+        sb.Append(Html.Foot(sha, at, 1));
         Write(root, "gallery/index.html", sb.ToString());
     }
 
@@ -241,7 +241,7 @@ public static class Pages
             sb.AppendLine("</p>");
 
             sb.AppendLine($"<script src='../{Player.FileName}' defer></script>");
-            sb.Append(Html.Foot(sha, at));
+            sb.Append(Html.Foot(sha, at, 1));
             Write(root, canonical, sb.ToString());
         }
 
@@ -280,7 +280,7 @@ public static class Pages
         }
 
         sb.AppendLine("</ol>");
-        sb.Append(Html.Foot(sha, at));
+        sb.Append(Html.Foot(sha, at, 1));
         Write(root, "changes/index.html", sb.ToString());
     }
 
@@ -352,7 +352,7 @@ public static class Pages
                 sb.AppendLine("</section>");
             }
 
-            sb.Append(Html.Foot(sha, at));
+            sb.Append(Html.Foot(sha, at, 1));
             Write(root, canonical, sb.ToString());
         }
     }
@@ -445,7 +445,7 @@ public static class Pages
         sb.AppendLine("<h2>Contact</h2>");
         sb.AppendLine("<p>Questions: <a href='https://github.com/FoxCouncil/NAPLPS/issues'>github.com/FoxCouncil/NAPLPS/issues</a>.</p>");
 
-        sb.Append(Html.Foot(sha, at));
+        sb.Append(Html.Foot(sha, at, 1));
         Write(root, "privacy/index.html", sb.ToString());
     }
 
