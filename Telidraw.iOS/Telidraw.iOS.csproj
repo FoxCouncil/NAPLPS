@@ -19,6 +19,13 @@
 		     sampling, so the pixel art stays crisp, and centered on white: an iOS icon must be
 		     opaque, and iOS rounds its corners. Xcode's tools make every other size from it. -->
 		<AppIcon>AppIcon</AppIcon>
+		<!-- No LLVM. The SDK turns it on for a Release build for a device, and Mono's LLVM code
+		     reads a Vector3 array element (12 bytes) with a 16-byte load. For the last element that
+		     is 4 bytes past the array: when the array ends at the end of a mapped region the app
+		     dies with EXC_BAD_ACCESS in List<Vector3>.Enumerator.MoveNext, under any draw. Without
+		     LLVM the element is read as 8 + 4 bytes. Cost, measured on an iPad Pro: a draw is about
+		     25% slower; the build takes 1 minute and not 8. -->
+		<MtouchUseLlvm>false</MtouchUseLlvm>
 	</PropertyGroup>
 
 	<ItemGroup>
