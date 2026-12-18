@@ -64,6 +64,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     /// page never starts the play: the picture after an edit shows at once.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsAnimatedStatusVisible))]
+    [NotifyPropertyChangedFor(nameof(IsStaticStatusVisible))]
     private bool isAnimated = true;
 
     /// <summary>
@@ -154,6 +156,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private string fileSystemType = nameof(NaplpsSystemType.NAPLPS);
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPageWorkAvailable))]
     private bool isFileLoaded;
 
     [ObservableProperty]
@@ -1092,6 +1095,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        // Without this the next bytes of an open stream load the page again.
+        await DisconnectFromStreamAsync();
+
         FileClose();
     }
 
@@ -1101,6 +1107,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task LoadReferenceImageFile()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (Shell.StorageProvider == null) { return; }
 
         var picker = await Shell.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
@@ -1162,6 +1173,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task ImportSvg()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (Shell.StorageProvider == null) { return; }
 
         var picker = await Shell.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
@@ -1185,6 +1201,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task ImportBitmap()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (Shell.StorageProvider == null) { return; }
 
         var picker = await Shell.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
@@ -1423,6 +1444,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task Rerender()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         await UpdateCanvas(play: true);
     }
 
@@ -1431,6 +1457,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task ToggleAnimate()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         IsAnimated = !IsAnimated;
 
         // On: the page plays from its start. Off: a play that runs stops and the whole page shows.
@@ -1442,6 +1473,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task SetBaudRate(string rate)
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (uint.TryParse(rate, out uint newRate))
         {
             BaudRate = newRate;
@@ -1484,6 +1520,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task ToggleLoop()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         IsLooping = !IsLooping;
 
         if (!IsLooping)
@@ -1496,6 +1537,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task ToggleDebugTextDrawing()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         DebugTextDrawing = !DebugTextDrawing;
         Drawable.Options.DebugTextDrawing = DebugTextDrawing;
 
@@ -1509,7 +1555,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void ToggleSequence()
     {
-        if (loadedFile == null || drawContext == null)
+        if (loadedFile == null || drawContext == null || IsNetworkStreamActive)
         {
             return;
         }
@@ -1541,6 +1587,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void ToggleLayers()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (layersWindow == null)
         {
             layersWindow = Shell.Show(new LayersView(LayerManager), new ChildShellOptions("Layers") { Width = 360, Height = 420 });
@@ -1718,6 +1769,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task ToggleToolbox()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         IsEditorMode = !IsEditorMode;
 
         if (IsEditorMode)
@@ -1907,6 +1963,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     /// </summary>
     partial void OnIsEditorModeChanged(bool value)
     {
+        // Edit mode is other work: an open stream would draw over the page and leave edit mode.
+        if (value && IsNetworkStreamActive)
+        {
+            _ = DisconnectFromStreamAsync();
+        }
+
         if (ActiveTool is PolygonTool or ArcTool)
         {
             ActiveTool.Reset();
@@ -1963,6 +2025,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task Undo()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (loadedFile == null || !undoManager.CanUndo)
         {
             return;
@@ -2017,6 +2084,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task Redo()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (loadedFile == null || !undoManager.CanRedo)
         {
             return;
@@ -2108,6 +2180,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void SelectAll()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (!IsEditorMode || loadedFile == null)
         {
             return;
@@ -2165,6 +2242,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task Paste()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (loadedFile == null || clipping == null || !IsEditorMode)
         {
             return;
@@ -2420,6 +2502,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void LoadProdigyPalette()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         ApplyPalettePreset(NaplpsState.ColorMapProdigyDefaults);
     }
 
@@ -2429,6 +2516,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void LoadDefaultPalette()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         ApplyPalettePreset(NaplpsState.ColorMapDefaults);
     }
 
@@ -2522,6 +2614,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void RecompileTelidraw()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (loadedFile == null)
         {
             return;
@@ -2704,15 +2801,75 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     /// <summary>True while a byte stream opened by Connect is open.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNetworkStreamActive))]
+    [NotifyPropertyChangedFor(nameof(IsPageWorkAvailable))]
+    [NotifyPropertyChangedFor(nameof(IsAnimatedStatusVisible))]
+    [NotifyPropertyChangedFor(nameof(IsStaticStatusVisible))]
     private bool isNetworkConnected;
 
     /// <summary>True while the app tries to open again a byte stream that was lost.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNetworkStreamActive))]
+    [NotifyPropertyChangedFor(nameof(IsPageWorkAvailable))]
+    [NotifyPropertyChangedFor(nameof(IsAnimatedStatusVisible))]
+    [NotifyPropertyChangedFor(nameof(IsStaticStatusVisible))]
     private bool isNetworkReconnecting;
 
     /// <summary>True while a byte stream is open or is being opened again: the Network menu item is then Disconnect.</summary>
     public bool IsNetworkStreamActive => IsNetworkConnected || IsNetworkReconnecting;
+
+    /// <summary>
+    /// True when the page is a document the user can work on: step through, play, edit, inspect.
+    /// False while a byte stream is open. The app is then a live viewer: the picture follows the
+    /// stream, so everything that reads or changes the page as a document is off (the frame buttons
+    /// and keys, the frame counter, Animate, Loop, Speed, Re-render, the Toolbox, Layers, Properties,
+    /// the Sequence view, the Telidraw source, undo, imports, the designers and the macro recorder).
+    /// File, zoom, the view settings, Save and Export stay: they do not fight the stream.
+    /// </summary>
+    public bool IsPageWorkAvailable => IsFileLoaded && !IsNetworkStreamActive;
+
+    /// <summary>The status bar text "Animated". Not shown while a byte stream is open.</summary>
+    public bool IsAnimatedStatusVisible => IsAnimated && !IsNetworkStreamActive;
+
+    /// <summary>The status bar text "Static". Not shown while a byte stream is open.</summary>
+    public bool IsStaticStatusVisible => !IsAnimated && !IsNetworkStreamActive;
+
+    partial void OnIsNetworkConnectedChanged(bool value)
+    {
+        EnterLiveView();
+        UpdateStreamBytesTimer();
+    }
+
+    partial void OnIsNetworkReconnectingChanged(bool value) => EnterLiveView();
+
+    /// <summary>
+    /// A stream opened: the app leaves edit mode and closes the panes and windows that work on
+    /// the page as a document. Their commands are off until the stream closes.
+    /// </summary>
+    private void EnterLiveView()
+    {
+        if (!IsNetworkStreamActive)
+        {
+            return;
+        }
+
+        IsEditorMode = false;
+        IsTelidrawPaneVisible = false;
+
+        if (IsMacroRecording)
+        {
+            _macroRecordingBuffer.Clear();
+            IsMacroRecording = false;
+        }
+
+        sequenceWindow?.Close();
+        sequenceWindow = null;
+
+        layersWindow?.Close();
+        layersWindow = null;
+
+        propertiesWindow?.Close();
+        propertiesWindow = null;
+    }
 
     /// <summary>
     /// The state of the byte stream in a few words ("Connected: host", "Reconnecting to host (3 of
@@ -2730,12 +2887,15 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         {
             string listener = IsNetworkListening ? $"Listening on {NetworkListenPort}" : string.Empty;
 
-            if (listener.Length > 0 && NetworkStreamStatus.Length > 0)
+            // The count of bytes received goes next to the host while the stream is open.
+            string stream = NetworkStreamBytes.Length > 0 && NetworkStreamStatus.Length > 0 ? $"{NetworkStreamStatus} \u00b7 {NetworkStreamBytes}" : NetworkStreamStatus;
+
+            if (listener.Length > 0 && stream.Length > 0)
             {
-                return $"{listener}, {NetworkStreamStatus}";
+                return $"{listener}, {stream}";
             }
 
-            return listener.Length > 0 ? listener : NetworkStreamStatus;
+            return listener.Length > 0 ? listener : stream;
         }
     }
 
@@ -3043,6 +3203,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task SendDocumentToRemote()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (loadedFile == null)
         {
             NetworkStatus = "Network: no document loaded";
@@ -3071,14 +3236,75 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         });
     }
 
-    private void OnNetworkBytesReceived(byte[] _)
+    private void OnNetworkBytesReceived(byte[] chunk)
     {
+        Interlocked.Add(ref streamBytesTotal, chunk.Length);
         RenderReceivedBytes(_network);
     }
 
-    private void OnWebSocketBytesReceived(byte[] _)
+    private void OnWebSocketBytesReceived(byte[] chunk)
     {
+        Interlocked.Add(ref streamBytesTotal, chunk.Length);
         RenderReceivedBytes(_webSocket);
+    }
+
+    /// <summary>Bytes that came in from the open stream since it was opened. Written on worker threads.</summary>
+    private long streamBytesTotal;
+
+    private Avalonia.Threading.DispatcherTimer? streamBytesTimer;
+
+    /// <summary>
+    /// How many bytes came in from the open stream since it was opened, as the status bar shows it
+    /// next to the host ("512 B", "12.4 KB", "3.1 MB"). Empty when no stream is open.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ConnectionStatus))]
+    [NotifyPropertyChangedFor(nameof(HasConnectionStatus))]
+    private string networkStreamBytes = string.Empty;
+
+    /// <summary>
+    /// Starts the count of the bytes of a stream when one opens, and ends it when none is open. The
+    /// text is brought up to date once a second and not with each chunk: a stream gives many chunks.
+    /// </summary>
+    private void UpdateStreamBytesTimer()
+    {
+        if (IsNetworkConnected)
+        {
+            if (streamBytesTimer != null)
+            {
+                return;
+            }
+
+            Interlocked.Exchange(ref streamBytesTotal, 0);
+            NetworkStreamBytes = DescribeBytes(0);
+
+            streamBytesTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            streamBytesTimer.Tick += (_, _) => NetworkStreamBytes = DescribeBytes(Interlocked.Read(ref streamBytesTotal));
+            streamBytesTimer.Start();
+        }
+        else
+        {
+            streamBytesTimer?.Stop();
+            streamBytesTimer = null;
+            NetworkStreamBytes = string.Empty;
+        }
+    }
+
+    private static string DescribeBytes(long count)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+
+        if (count >= 1048576)
+        {
+            return string.Format(culture, "{0:0.0} MB", count / 1048576.0);
+        }
+
+        if (count >= 1024)
+        {
+            return string.Format(culture, "{0:0.0} KB", count / 1024.0);
+        }
+
+        return string.Format(culture, "{0} B", count);
     }
 
     /// <summary>1 while a draw of received bytes waits for the UI thread.</summary>
@@ -3639,6 +3865,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task OpenDrcsDesigner()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (loadedFile == null)
         {
             return;
@@ -3671,6 +3902,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task OpenTextureDesigner()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (loadedFile == null)
         {
             return;
@@ -3785,6 +4021,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void ToggleTelidrawPane()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         IsTelidrawPaneVisible = !IsTelidrawPaneVisible;
 
         if (IsTelidrawPaneVisible && loadedFile != null)
@@ -3797,6 +4038,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void StartMacroRecording()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         _macroRecordingBuffer.Clear();
         IsMacroRecording = true;
     }
@@ -3926,7 +4172,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task NextFrame()
     {
-        if (drawContext == null || !IsFileLoaded)
+        if (drawContext == null || !IsPageWorkAvailable)
         {
             return;
         }
@@ -3942,7 +4188,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task PreviousFrame()
     {
-        if (drawContext == null || !IsFileLoaded)
+        if (drawContext == null || !IsPageWorkAvailable)
         {
             return;
         }
@@ -3958,7 +4204,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task FirstFrame()
     {
-        if (drawContext == null || !IsFileLoaded)
+        if (drawContext == null || !IsPageWorkAvailable)
         {
             return;
         }
@@ -3970,7 +4216,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task LastFrame()
     {
-        if (drawContext == null || !IsFileLoaded)
+        if (drawContext == null || !IsPageWorkAvailable)
         {
             return;
         }
@@ -4042,6 +4288,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private async Task FileNew()
     {
+        // A new page is other work: an open stream would draw over it.
+        await DisconnectFromStreamAsync();
+
         FileClose();
 
         loadedFile = NaplpsFormat.New();
@@ -4186,6 +4435,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     /// </summary>
     private async Task FileLoad(string filePath, bool untitled = false)
     {
+        // A page from a file is other work: an open stream would draw over it.
+        await DisconnectFromStreamAsync();
+
         FileClose();
 
         try
@@ -4350,7 +4602,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void ShowPropertiesWindow(int startTab)
     {
-        if (loadedFile == null || Shell.TopLevel == null)
+        if (loadedFile == null || Shell.TopLevel == null || IsNetworkStreamActive)
         {
             return;
         }

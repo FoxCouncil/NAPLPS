@@ -53,30 +53,30 @@
 		<!-- Top toolbar: frame, play, undo and zoom buttons. It shows in edit mode; outside edit mode View > Toolbar shows and hides it. -->
 		<Border x:Name="TopToolbar" DockPanel.Dock="Top" Background="{DynamicResource SystemControlBackgroundBase}" Padding="4,2" IsVisible="{Binding IsTopToolbarVisible}">
 			<StackPanel Orientation="Horizontal" Spacing="2">
-				<Button Command="{Binding FirstFrameCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="First frame (Home)" Padding="6">
+				<Button Command="{Binding FirstFrameCommand}" IsEnabled="{Binding IsPageWorkAvailable}" ToolTip.Tip="First frame (Home)" Padding="6">
 					<i:Icon Value="fa-solid fa-backward-fast" FontSize="16"/>
 				</Button>
-				<Button Command="{Binding PreviousFrameCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Previous frame (Left)" Padding="6">
+				<Button Command="{Binding PreviousFrameCommand}" IsEnabled="{Binding IsPageWorkAvailable}" ToolTip.Tip="Previous frame (Left)" Padding="6">
 					<i:Icon Value="fa-solid fa-backward-step" FontSize="16"/>
 				</Button>
-				<Button Command="{Binding NextFrameCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Next frame (Right)" Padding="6">
+				<Button Command="{Binding NextFrameCommand}" IsEnabled="{Binding IsPageWorkAvailable}" ToolTip.Tip="Next frame (Right)" Padding="6">
 					<i:Icon Value="fa-solid fa-forward-step" FontSize="16"/>
 				</Button>
-				<Button Command="{Binding LastFrameCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Last frame (End)" Padding="6">
+				<Button Command="{Binding LastFrameCommand}" IsEnabled="{Binding IsPageWorkAvailable}" ToolTip.Tip="Last frame (End)" Padding="6">
 					<i:Icon Value="fa-solid fa-forward-fast" FontSize="16"/>
 				</Button>
 				<Border Width="1" Margin="4,4" Background="Gray" Opacity="0.5"/>
-				<Button Command="{Binding RerenderCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Re-render" Padding="6">
+				<Button Command="{Binding RerenderCommand}" IsEnabled="{Binding IsPageWorkAvailable}" ToolTip.Tip="Re-render" Padding="6">
 					<i:Icon Value="fa-solid fa-recycle" FontSize="16"/>
 				</Button>
-				<ToggleButton Command="{Binding ToggleAnimateCommand}" IsEnabled="{Binding IsFileLoaded}" IsChecked="{Binding IsAnimated, Mode=OneWay}" ToolTip.Tip="Animate" Padding="6">
+				<ToggleButton Command="{Binding ToggleAnimateCommand}" IsEnabled="{Binding IsPageWorkAvailable}" IsChecked="{Binding IsAnimated, Mode=OneWay}" ToolTip.Tip="Animate" Padding="6">
 					<i:Icon Value="fa-solid fa-circle-play" FontSize="16"/>
 				</ToggleButton>
 				<Border Width="1" Margin="4,4" Background="Gray" Opacity="0.5"/>
-				<Button Command="{Binding UndoCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Undo" Padding="6">
+				<Button Command="{Binding UndoCommand}" IsEnabled="{Binding IsPageWorkAvailable}" ToolTip.Tip="Undo" Padding="6">
 					<i:Icon Value="fa-solid fa-rotate-left" FontSize="16"/>
 				</Button>
-				<Button Command="{Binding RedoCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Redo" Padding="6">
+				<Button Command="{Binding RedoCommand}" IsEnabled="{Binding IsPageWorkAvailable}" ToolTip.Tip="Redo" Padding="6">
 					<i:Icon Value="fa-solid fa-rotate-right" FontSize="16"/>
 				</Button>
 				<Border Width="1" Margin="4,4" Background="Gray" Opacity="0.5"/>
@@ -106,9 +106,9 @@
 				<TextBlock Text="{Binding FileSystemType}" VerticalAlignment="Center" IsVisible="{Binding IsFileLoaded}" />
 				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
 
-				<i:Icon Value="fa-solid fa-gauge" Margin="0,0,5,0" />
-				<TextBlock Text="{Binding BaudRateDisplay}" VerticalAlignment="Center" />
-				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+				<i:Icon Value="fa-solid fa-gauge" Margin="0,0,5,0" IsVisible="{Binding !IsNetworkStreamActive}" />
+				<TextBlock Text="{Binding BaudRateDisplay}" VerticalAlignment="Center" IsVisible="{Binding !IsNetworkStreamActive}" />
+				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" IsVisible="{Binding !IsNetworkStreamActive}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
 
 				<i:Icon Value="fa-solid fa-display" Margin="0,0,5,0" />
 				<TextBlock Text="{Binding CanvasSize}" VerticalAlignment="Center" />
@@ -120,17 +120,17 @@
 
 				<i:Icon Value="fa-solid fa-maximize" Margin="0,0,5,0" />
 				<TextBlock Text="{Binding ImageStretch}" VerticalAlignment="Center" />
-				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" IsVisible="{Binding !IsNetworkStreamActive}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
 
-				<i:Icon Value="fa-solid fa-shoe-prints" Margin="0,0,5,0" />
-				<TextBlock Text="Animated" VerticalAlignment="Center" IsVisible="{Binding IsAnimated}" />
-				<TextBlock Text="Static" VerticalAlignment="Center" IsVisible="{Binding !IsAnimated}" />
-				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" IsVisible="{Binding IsFileLoaded}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
+				<i:Icon Value="fa-solid fa-shoe-prints" Margin="0,0,5,0" IsVisible="{Binding !IsNetworkStreamActive}" />
+				<TextBlock Text="Animated" VerticalAlignment="Center" IsVisible="{Binding IsAnimatedStatusVisible}" />
+				<TextBlock Text="Static" VerticalAlignment="Center" IsVisible="{Binding IsStaticStatusVisible}" />
+				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" IsVisible="{Binding IsPageWorkAvailable}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
 
-				<i:Icon Value="fa-solid fa-film" Margin="0,0,5,0" IsVisible="{Binding IsFileLoaded}" />
-				<TextBlock Text="{Binding CurrentFrame}" VerticalAlignment="Center" IsVisible="{Binding IsFileLoaded}"/>
-				<TextBlock Text="/" VerticalAlignment="Center" IsVisible="{Binding IsFileLoaded}"/>
-				<TextBlock Text="{Binding TotalFrames}" VerticalAlignment="Center" IsVisible="{Binding IsFileLoaded}"/>
+				<i:Icon Value="fa-solid fa-film" Margin="0,0,5,0" IsVisible="{Binding IsPageWorkAvailable}" />
+				<TextBlock Text="{Binding CurrentFrame}" VerticalAlignment="Center" IsVisible="{Binding IsPageWorkAvailable}"/>
+				<TextBlock Text="/" VerticalAlignment="Center" IsVisible="{Binding IsPageWorkAvailable}"/>
+				<TextBlock Text="{Binding TotalFrames}" VerticalAlignment="Center" IsVisible="{Binding IsPageWorkAvailable}"/>
 
 				<Border Margin="10,0" Width="{DynamicResource MenuFlyoutSeparatorThemeHeight}" IsVisible="{Binding HasConnectionStatus}" Background="{DynamicResource SystemControlForegroundBaseHighBrush}"/>
 				<TextBlock x:Name="ConnectionStatusText" Text="{Binding ConnectionStatus}" VerticalAlignment="Center" IsVisible="{Binding HasConnectionStatus}"/>

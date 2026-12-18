@@ -15,8 +15,14 @@ public static class MenuTreeBuilder
     {
         Func<MainWindowViewModel, bool> fileLoaded = v => v.IsFileLoaded;
         Func<MainWindowViewModel, bool> macroRecording = v => v.IsMacroRecording;
-        Func<MainWindowViewModel, bool> editing = v => v.IsFileLoaded && v.IsEditorMode;
-        Func<MainWindowViewModel, bool> hasSelection = v => v.HasSelection;
+        Func<MainWindowViewModel, bool> editing = v => v.IsFileLoaded && v.IsEditorMode && !v.IsNetworkStreamActive;
+        Func<MainWindowViewModel, bool> hasSelection = v => v.HasSelection && !v.IsNetworkStreamActive;
+
+        // While a byte stream is open the app is a live viewer: everything that reads or changes
+        // the page as a document is off. noStream is for items that need no page, pageWork for
+        // items that need one. Save, Close, Export and zoom keep fileLoaded: they work on a live page.
+        Func<MainWindowViewModel, bool> noStream = v => !v.IsNetworkStreamActive;
+        Func<MainWindowViewModel, bool> pageWork = v => v.IsPageWorkAvailable;
 
         var fileChildren = new List<MenuNode>
         {
@@ -44,13 +50,13 @@ public static class MenuTreeBuilder
                 FontAwesomeIcon = "fa-solid fa-file-import",
                 Children = new[]
                 {
-                    new MenuNode { Header = "SVG...", Command = vm.ImportSvgCommand, FontAwesomeIcon = "fa-solid fa-bezier-curve", ToolTip = "Convert an SVG file's paths to Telidraw line commands" },
-                    new MenuNode { Header = "Bitmap...", Command = vm.ImportBitmapCommand, FontAwesomeIcon = "fa-solid fa-image", ToolTip = "Quantize a raster image to the 16-color palette and emit as filled cells" }
+                    new MenuNode { Header = "SVG...", Command = vm.ImportSvgCommand, FontAwesomeIcon = "fa-solid fa-bezier-curve", ToolTip = "Convert an SVG file's paths to Telidraw line commands", IsEnabledFn = noStream },
+                    new MenuNode { Header = "Bitmap...", Command = vm.ImportBitmapCommand, FontAwesomeIcon = "fa-solid fa-image", ToolTip = "Quantize a raster image to the 16-color palette and emit as filled cells", IsEnabledFn = noStream }
                 }
             },
             new MenuNode { Header = "Export...", Command = vm.ExportCommand, FontAwesomeIcon = "fa-solid fa-file-export", IsEnabledFn = fileLoaded },
             MenuNode.Separator,
-            new MenuNode { Header = "Reference Image...", Command = vm.LoadReferenceImageFileCommand, FontAwesomeIcon = "fa-solid fa-image", IsEnabledFn = fileLoaded, ToolTip = "Overlay a photo/sketch behind the canvas as a drawing reference. Saved only in .td source." },
+            new MenuNode { Header = "Reference Image...", Command = vm.LoadReferenceImageFileCommand, FontAwesomeIcon = "fa-solid fa-image", IsEnabledFn = pageWork, ToolTip = "Overlay a photo/sketch behind the canvas as a drawing reference. Saved only in .td source." },
             new MenuNode { Header = "Clear Reference Image", Command = vm.ClearReferenceImageCommand, FontAwesomeIcon = "fa-solid fa-ban", IsEnabledFn = v => v.IsReferenceImageLoaded },
         });
 
@@ -74,8 +80,8 @@ public static class MenuTreeBuilder
                 Header = "Edit",
                 Children = new[]
                 {
-                    new MenuNode { Header = "Undo", Command = vm.UndoCommand, Gesture = gestures.Undo, FontAwesomeIcon = "fa-solid fa-rotate-left" },
-                    new MenuNode { Header = "Redo", Command = vm.RedoCommand, Gesture = gestures.Redo, FontAwesomeIcon = "fa-solid fa-rotate-right" },
+                    new MenuNode { Header = "Undo", Command = vm.UndoCommand, Gesture = gestures.Undo, FontAwesomeIcon = "fa-solid fa-rotate-left", IsEnabledFn = pageWork },
+                    new MenuNode { Header = "Redo", Command = vm.RedoCommand, Gesture = gestures.Redo, FontAwesomeIcon = "fa-solid fa-rotate-right", IsEnabledFn = pageWork },
                     MenuNode.Separator,
                     new MenuNode { Header = "Cut", Command = vm.CutSelectionCommand, FontAwesomeIcon = "fa-solid fa-scissors", IsEnabledFn = hasSelection },
                     new MenuNode { Header = "Copy", Command = vm.CopySelectionCommand, FontAwesomeIcon = "fa-solid fa-copy", IsEnabledFn = hasSelection },
@@ -100,19 +106,19 @@ public static class MenuTreeBuilder
                         Header = "Palette",
                         Children = new[]
                         {
-                            new MenuNode { Header = "Load NAPLPS Default Palette", Command = vm.LoadDefaultPaletteCommand, FontAwesomeIcon = "fa-solid fa-palette", IsEnabledFn = fileLoaded, ToolTip = "Replace palette with NAPLPS spec 3-bit GRB ramp (emits SET COLOR commands, undoable)" },
-                            new MenuNode { Header = "Load Prodigy Palette", Command = vm.LoadProdigyPaletteCommand, FontAwesomeIcon = "fa-solid fa-swatchbook", IsEnabledFn = fileLoaded, ToolTip = "Replace palette with Prodigy's canonical CLUT" }
+                            new MenuNode { Header = "Load NAPLPS Default Palette", Command = vm.LoadDefaultPaletteCommand, FontAwesomeIcon = "fa-solid fa-palette", IsEnabledFn = pageWork, ToolTip = "Replace palette with NAPLPS spec 3-bit GRB ramp (emits SET COLOR commands, undoable)" },
+                            new MenuNode { Header = "Load Prodigy Palette", Command = vm.LoadProdigyPaletteCommand, FontAwesomeIcon = "fa-solid fa-swatchbook", IsEnabledFn = pageWork, ToolTip = "Replace palette with Prodigy's canonical CLUT" }
                         }
                     },
-                    new MenuNode { Header = "DRCS Character...", Command = vm.OpenDrcsDesignerCommand, FontAwesomeIcon = "fa-solid fa-keyboard", IsEnabledFn = fileLoaded, ToolTip = "Design a custom 8\u00d710 bitmap character and commit it as a DEF DRCS command" },
-                    new MenuNode { Header = "Texture Mask...", Command = vm.OpenTextureDesignerCommand, FontAwesomeIcon = "fa-solid fa-grip", IsEnabledFn = fileLoaded, ToolTip = "Design a fill pattern + mask and commit as a DEF TEXTURE command" },
+                    new MenuNode { Header = "DRCS Character...", Command = vm.OpenDrcsDesignerCommand, FontAwesomeIcon = "fa-solid fa-keyboard", IsEnabledFn = pageWork, ToolTip = "Design a custom 8\u00d710 bitmap character and commit it as a DEF DRCS command" },
+                    new MenuNode { Header = "Texture Mask...", Command = vm.OpenTextureDesignerCommand, FontAwesomeIcon = "fa-solid fa-grip", IsEnabledFn = pageWork, ToolTip = "Design a fill pattern + mask and commit as a DEF TEXTURE command" },
                     MenuNode.Separator,
                     new MenuNode
                     {
                         Header = "Macro Recording",
                         Children = new[]
                         {
-                            new MenuNode { Header = "Start Recording", Command = vm.StartMacroRecordingCommand, FontAwesomeIcon = "fa-solid fa-circle", IsEnabledFn = fileLoaded },
+                            new MenuNode { Header = "Start Recording", Command = vm.StartMacroRecordingCommand, FontAwesomeIcon = "fa-solid fa-circle", IsEnabledFn = pageWork },
                             new MenuNode { Header = "Stop & Save Macro", Command = vm.StopMacroRecordingCommand, FontAwesomeIcon = "fa-solid fa-stop", IsEnabledFn = macroRecording },
                             new MenuNode { Header = "Cancel Recording", Command = vm.CancelMacroRecordingCommand, FontAwesomeIcon = "fa-solid fa-ban", IsEnabledFn = macroRecording }
                         }
@@ -128,13 +134,13 @@ public static class MenuTreeBuilder
                             MenuNode.Separator,
                             new MenuNode { Header = "Connect...", HeaderFn = v => v.IsNetworkStreamActive ? "Disconnect" : "Connect...", Command = vm.ToggleRemoteConnectionCommand, FontAwesomeIcon = "fa-solid fa-plug", ToolTip = "Connect to a NAPLPS byte stream (host and port, or a ws:// address) and draw the bytes as they arrive" },
                             MenuNode.Separator,
-                            new MenuNode { Header = "Send Document to Remote", Command = vm.SendDocumentToRemoteCommand, FontAwesomeIcon = "fa-solid fa-paper-plane", IsEnabledFn = fileLoaded, ToolTip = "Push the current .nap byte stream to the configured remote host:port" }
+                            new MenuNode { Header = "Send Document to Remote", Command = vm.SendDocumentToRemoteCommand, FontAwesomeIcon = "fa-solid fa-paper-plane", IsEnabledFn = pageWork, ToolTip = "Push the current .nap byte stream to the configured remote host:port" }
                         }
                     },
                     MenuNode.Separator,
-                    new MenuNode { Header = "Re-render", Command = vm.RerenderCommand, FontAwesomeIcon = "fa-solid fa-recycle", IsEnabledFn = fileLoaded },
-                    new MenuNode { Header = "Animate", Command = vm.ToggleAnimateCommand, Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsAnimated, FontAwesomeIcon = "fa-solid fa-check" },
-                    new MenuNode { Header = "Loop", Command = vm.ToggleLoopCommand, Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsLooping, FontAwesomeIcon = "fa-solid fa-repeat" },
+                    new MenuNode { Header = "Re-render", Command = vm.RerenderCommand, FontAwesomeIcon = "fa-solid fa-recycle", IsEnabledFn = pageWork },
+                    new MenuNode { Header = "Animate", Command = vm.ToggleAnimateCommand, Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsAnimated, FontAwesomeIcon = "fa-solid fa-check", IsEnabledFn = noStream },
+                    new MenuNode { Header = "Loop", Command = vm.ToggleLoopCommand, Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsLooping, FontAwesomeIcon = "fa-solid fa-repeat", IsEnabledFn = noStream },
                     new MenuNode { Header = "Palette Animation", Command = vm.TogglePaletteAnimationCommand, Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsPaletteAnimationMode, FontAwesomeIcon = "fa-solid fa-palette" },
                     BuildSpeedMenu(vm)
                 }
@@ -145,11 +151,11 @@ public static class MenuTreeBuilder
                 Children = new[]
                 {
                     new MenuNode { Header = "Toolbar", Command = vm.ToggleTopToolbarCommand, FontAwesomeIcon = "fa-solid fa-bars", Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsTopToolbarVisible, IsEnabledFn = v => !v.IsEditorMode },
-                    new MenuNode { Header = "Toolbox", Command = vm.ToggleToolboxCommand, FontAwesomeIcon = "fa-solid fa-pen-ruler", IsEnabledFn = fileLoaded },
-                    new MenuNode { Header = "Properties", Command = vm.PropertiesCommand, FontAwesomeIcon = "fa-solid fa-circle-info", IsEnabledFn = fileLoaded },
-                    new MenuNode { Header = "Layers", Command = vm.ToggleLayersCommand, FontAwesomeIcon = "fa-solid fa-layer-group", IsEnabledFn = fileLoaded },
-                    new MenuNode { Header = "Sequence", Command = vm.ToggleSequenceCommand, FontAwesomeIcon = "fa-solid fa-shoe-prints", IsEnabledFn = fileLoaded },
-                    new MenuNode { Header = "Telidraw Source", Command = vm.ToggleTelidrawPaneCommand, FontAwesomeIcon = "fa-solid fa-code", Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsTelidrawPaneVisible, IsEnabledFn = fileLoaded },
+                    new MenuNode { Header = "Toolbox", Command = vm.ToggleToolboxCommand, FontAwesomeIcon = "fa-solid fa-pen-ruler", IsEnabledFn = pageWork },
+                    new MenuNode { Header = "Properties", Command = vm.PropertiesCommand, FontAwesomeIcon = "fa-solid fa-circle-info", IsEnabledFn = pageWork },
+                    new MenuNode { Header = "Layers", Command = vm.ToggleLayersCommand, FontAwesomeIcon = "fa-solid fa-layer-group", IsEnabledFn = pageWork },
+                    new MenuNode { Header = "Sequence", Command = vm.ToggleSequenceCommand, FontAwesomeIcon = "fa-solid fa-shoe-prints", IsEnabledFn = pageWork },
+                    new MenuNode { Header = "Telidraw Source", Command = vm.ToggleTelidrawPaneCommand, FontAwesomeIcon = "fa-solid fa-code", Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsTelidrawPaneVisible, IsEnabledFn = pageWork },
                     MenuNode.Separator,
                     BuildCanvasSizeMenu(vm),
                     BuildDisplayRatioMenu(vm),
@@ -165,7 +171,7 @@ public static class MenuTreeBuilder
                         FontAwesomeIcon = "fa-solid fa-bug",
                         Children = new[]
                         {
-                            new MenuNode { Header = "Text Debug", Command = vm.ToggleDebugTextDrawingCommand, FontAwesomeIcon = "fa-solid fa-font", Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.DebugTextDrawing, IsEnabledFn = fileLoaded }
+                            new MenuNode { Header = "Text Debug", Command = vm.ToggleDebugTextDrawingCommand, FontAwesomeIcon = "fa-solid fa-font", Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.DebugTextDrawing, IsEnabledFn = pageWork }
                         }
                     }
                 }
@@ -196,13 +202,15 @@ public static class MenuTreeBuilder
         {
             Header = "Speed",
             FontAwesomeIcon = "fa-solid fa-gauge",
+            IsEnabledFn = v => !v.IsNetworkStreamActive,
             Children = rates.Select(r => new MenuNode
             {
                 Header = r.label,
                 Command = vm.SetBaudRateCommand,
                 CommandParameter = r.rate.ToString(),
                 Toggle = MenuToggle.CheckBox,
-                IsCheckedFn = v => v.BaudRate == r.rate
+                IsCheckedFn = v => v.BaudRate == r.rate,
+                IsEnabledFn = v => !v.IsNetworkStreamActive
             }).ToArray()
         };
     }

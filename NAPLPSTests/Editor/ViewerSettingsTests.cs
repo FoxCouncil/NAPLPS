@@ -135,7 +135,8 @@ public class ViewerSettingsTests
 
             Assert.IsTrue(await vm.ConnectToStreamAsync("127.0.0.1", port));
             Assert.IsTrue(vm.IsNetworkConnected);
-            Assert.AreEqual($"Connected: 127.0.0.1:{port}", vm.ConnectionStatus);
+            // The count of bytes received stands next to the host; no byte has come in yet.
+            Assert.AreEqual($"Connected: 127.0.0.1:{port} \u00b7 0 B", vm.ConnectionStatus);
 
             using var remote = await accept.WaitAsync(TimeSpan.FromSeconds(5));
 
