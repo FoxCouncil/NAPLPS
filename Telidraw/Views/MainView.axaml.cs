@@ -708,6 +708,9 @@ public partial class MainView : UserControl
         if (DataContext is not MainWindowViewModel vm) { return; }
         if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0) { return; }
 
+        // A live stream shows the page fitted to the window: no zoom.
+        if (vm.IsNetworkStreamActive) { return; }
+
         var cell = this.FindControl<Grid>("CanvasCell");
         if (cell == null) { return; }
 
@@ -823,6 +826,14 @@ public partial class MainView : UserControl
     private void OnCellPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel vm || _canvasCell == null || !vm.IsFileLoaded)
+        {
+            return;
+        }
+
+        // A live stream shows the page fitted to the window: a finger or the mouse on the canvas
+        // does not pan and does not pinch. The event is not marked handled, so the double tap
+        // that leaves fullscreen still works.
+        if (vm.IsNetworkStreamActive)
         {
             return;
         }

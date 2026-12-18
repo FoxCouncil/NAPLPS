@@ -14,6 +14,39 @@ public static class Extensions
     /// written and read again for each command; on an iPad that took 15 ms for a 1024x768 canvas,
     /// which is longer than the 8.3 ms that one byte takes at 1200 baud.
     /// </summary>
+    /// <summary>
+    /// A bitmap from a buffer of RGBA pixels (4 bytes a pixel, rows from the top, no padding):
+    /// the picture of a stream session, which gives its canvas as such a buffer.
+    /// </summary>
+    public static Bitmap ToBitmap(byte[] rgba, int width, int height)
+    {
+        int stride = width * 4;
+
+        // The browser target keeps the BMP path, as ToBitmap(DrawContext) does.
+        if (OperatingSystem.IsBrowser())
+        {
+            using var image = SixLabors.ImageSharp.Image.LoadPixelData<SixLabors.ImageSharp.PixelFormats.Rgba32>(rgba.AsSpan(0, stride * height), width, height);
+            using var memoryStream = new MemoryStream();
+
+            image.Save(memoryStream, new BmpEncoder());
+
+            memoryStream.Position = 0;
+
+            return new Bitmap(memoryStream);
+        }
+
+        var bitmap = new WriteableBitmap(new Avalonia.PixelSize(width, height), new Avalonia.Vector(96, 96), Avalonia.Platform.PixelFormats.Rgba8888, Avalonia.Platform.AlphaFormat.Opaque);
+
+        using var frame = bitmap.Lock();
+
+        for (int y = 0; y < height; y++)
+        {
+            Marshal.Copy(rgba, y * stride, frame.Address + y * frame.RowBytes, stride);
+        }
+
+        return bitmap;
+    }
+
     public static Bitmap ToBitmap(this DrawContext ctx)
     {
         // The browser target keeps the BMP path. The direct copy is not yet verified on that target.

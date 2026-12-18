@@ -160,8 +160,8 @@ public static class MenuTreeBuilder
                     BuildCanvasSizeMenu(vm),
                     BuildDisplayRatioMenu(vm),
                     BuildStretchMenu(vm),
-                    new MenuNode { Header = "Zoom In", Command = vm.ZoomInCommand, FontAwesomeIcon = "fa-solid fa-magnifying-glass-plus", IsEnabledFn = fileLoaded },
-                    new MenuNode { Header = "Zoom Out", Command = vm.ZoomOutCommand, FontAwesomeIcon = "fa-solid fa-magnifying-glass-minus", IsEnabledFn = fileLoaded },
+                    new MenuNode { Header = "Zoom In", Command = vm.ZoomInCommand, FontAwesomeIcon = "fa-solid fa-magnifying-glass-plus", IsEnabledFn = pageWork },
+                    new MenuNode { Header = "Zoom Out", Command = vm.ZoomOutCommand, FontAwesomeIcon = "fa-solid fa-magnifying-glass-minus", IsEnabledFn = pageWork },
                     new MenuNode { Header = "Fit to Window", Command = vm.FitToWindowCommand, FontAwesomeIcon = "fa-solid fa-expand", IsEnabledFn = fileLoaded },
                     new MenuNode { Header = "Fullscreen", Command = vm.ToggleFullscreenCommand, FontAwesomeIcon = "fa-solid fa-up-right-and-down-left-from-center", Toggle = MenuToggle.CheckBox, IsCheckedFn = v => v.IsFullscreen },
                     MenuNode.Separator,
@@ -233,7 +233,9 @@ public static class MenuTreeBuilder
                 Command = vm.SetCanvasSizeCommand,
                 CommandParameter = s,
                 Toggle = MenuToggle.CheckBox,
-                IsCheckedFn = v => v.CanvasSize == s
+                IsCheckedFn = v => v.CanvasSize == s,
+                // A live picture cannot be drawn again from its first byte.
+                IsEnabledFn = v => !v.IsNetworkStreamActive
             }).ToArray()
         };
     }
@@ -257,7 +259,9 @@ public static class MenuTreeBuilder
                 Command = vm.SetDisplayRatioCommand,
                 CommandParameter = r.value,
                 Toggle = MenuToggle.Radio,
-                IsCheckedFn = v => v.DisplayRatio == r.value
+                IsCheckedFn = v => v.DisplayRatio == r.value,
+                // A live picture cannot be drawn again from its first byte.
+                IsEnabledFn = v => !v.IsNetworkStreamActive
             }).ToArray()
         };
     }

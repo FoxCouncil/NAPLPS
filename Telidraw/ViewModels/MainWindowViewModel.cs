@@ -1495,6 +1495,20 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         IsPaletteAnimationMode = !IsPaletteAnimationMode;
 
+        if (liveSession is { } session)
+        {
+            // The live picture: the session takes the setting and shows the picture with it.
+            session.PaletteAnimation = IsPaletteAnimationActive;
+            session.Paint();
+
+            if (session.Format != null)
+            {
+                PresentLiveFrame(session);
+            }
+
+            return;
+        }
+
         if (drawContext != null)
         {
             drawContext.PaletteAnimationMode = IsPaletteAnimationActive;
@@ -1607,6 +1621,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task SetCanvasSize(string size)
     {
+        // A live picture cannot be drawn again at another size: its bytes are not kept.
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         CanvasSize = size;
 
         if (loadedFile != null)
@@ -1624,6 +1644,12 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task SetDisplayRatio(string ratio)
     {
+        // As the canvas size: a live picture cannot be drawn again from its first byte.
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         if (float.TryParse(ratio, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float value))
         {
             DisplayRatio = ratio;
@@ -1681,12 +1707,22 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void ZoomIn()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         ZoomAt(ViewportSize.Width / 2, ViewportSize.Height / 2, ZoomFactor * 1.25);
     }
 
     [RelayCommand]
     private void ZoomOut()
     {
+        if (IsNetworkStreamActive)
+        {
+            return;
+        }
+
         ZoomAt(ViewportSize.Width / 2, ViewportSize.Height / 2, ZoomFactor / 1.25);
     }
 
@@ -2837,9 +2873,23 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         EnterLiveView();
         UpdateStreamBytesTimer();
+        LeaveLiveView();
     }
 
-    partial void OnIsNetworkReconnectingChanged(bool value) => EnterLiveView();
+    partial void OnIsNetworkReconnectingChanged(bool value)
+    {
+        EnterLiveView();
+        LeaveLiveView();
+    }
+
+    /// <summary>No stream is open and none is being opened again: the live picture becomes a document.</summary>
+    private void LeaveLiveView()
+    {
+        if (!IsNetworkStreamActive)
+        {
+            EndLiveStream();
+        }
+    }
 
     /// <summary>
     /// A stream opened: the app leaves edit mode and closes the panes and windows that work on
@@ -2854,6 +2904,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         IsEditorMode = false;
         IsTelidrawPaneVisible = false;
+
+        // The live page is shown whole: zoom and pan are off until the stream closes.
+        FitToWindow();
 
         if (IsMacroRecording)
         {
@@ -3045,11 +3098,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (Uri.TryCreate(host, UriKind.Absolute, out var uri) && uri.Scheme is "ws" or "wss")
             {
                 _webSocket.ClearReceivedBuffer();
+                BeginLiveStream();
                 await _webSocket.ConnectAsync(uri, cancel);
             }
             else
             {
                 _network.ClearReceivedBuffer();
+                BeginLiveStream();
                 await _network.ConnectAsync(host, port, cancel);
             }
 
@@ -3238,14 +3293,21 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void OnNetworkBytesReceived(byte[] chunk)
     {
-        Interlocked.Add(ref streamBytesTotal, chunk.Length);
-        RenderReceivedBytes(_network);
+        // The TCP endpoint is the listener and the client of Connect. Bytes of the client are a
+        // live stream; bytes that the listener took are a document that was sent to the app.
+        if (_network.IsConnected)
+        {
+            ReceiveLiveChunk(chunk);
+        }
+        else
+        {
+            RenderReceivedBytes(_network);
+        }
     }
 
     private void OnWebSocketBytesReceived(byte[] chunk)
     {
-        Interlocked.Add(ref streamBytesTotal, chunk.Length);
-        RenderReceivedBytes(_webSocket);
+        ReceiveLiveChunk(chunk);
     }
 
     /// <summary>Bytes that came in from the open stream since it was opened. Written on worker threads.</summary>
@@ -3275,8 +3337,9 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 return;
             }
 
-            Interlocked.Exchange(ref streamBytesTotal, 0);
-            NetworkStreamBytes = DescribeBytes(0);
+            // The count starts when the connection is opened (BeginLiveStream): bytes can come in
+            // before this runs.
+            NetworkStreamBytes = DescribeBytes(Interlocked.Read(ref streamBytesTotal));
 
             streamBytesTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             streamBytesTimer.Tick += (_, _) => NetworkStreamBytes = DescribeBytes(Interlocked.Read(ref streamBytesTotal));
@@ -3307,13 +3370,277 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         return string.Format(culture, "{0} B", count);
     }
 
+    #region Live stream drawing
+
+    // A stream of Connect is drawn by the library's stream session: each chunk goes to the decoder
+    // once, and only the commands it completed are painted onto the picture that is there. A draw
+    // costs the size of the chunk, not the size of everything received since Connect, and the
+    // bytes are not kept. (A document that the listener receives is small and whole: it is still
+    // parsed and drawn from its first byte, see RenderReceivedBytes.)
+    //
+    // With Palette Animation on, the session draws the whole picture again when a SET COLOR
+    // defines a colour map entry again and when a BLINK process changes a colour: the picture
+    // then behaves as on a terminal with a colour look-up table. Those draws cost the size of the
+    // stream so far. With Palette Animation off, pixels never change after they are drawn.
+
+    /// <summary>Chunks that came in on worker threads and are not yet in the session.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> liveChunks = new();
+
+    /// <summary>True from the moment a stream is opened until it is given up: chunks are taken only then.</summary>
+    private volatile bool liveAccepting;
+
+    private NAPLPS.NaplpsStreamSession? liveSession;
+
+    /// <summary>The pixels of the session, copied out for the bitmap of the canvas. Kept between draws.</summary>
+    private byte[]? liveFrame;
+
+    private bool liveDrawBusy;
+
+    private Avalonia.Threading.DispatcherTimer? liveBlinkTimer;
+
+    /// <summary>The unit of a blink interval in X3.110 is a tenth of a second.</summary>
+    private const int LiveBlinkMilliseconds = 100;
+
+    private void ReceiveLiveChunk(byte[] chunk)
+    {
+        if (!liveAccepting || chunk.Length == 0)
+        {
+            return;
+        }
+
+        Interlocked.Add(ref streamBytesTotal, chunk.Length);
+        liveChunks.Enqueue(chunk);
+
+        // One draw that waits takes every chunk that arrives until it runs: no second one is queued.
+        if (Interlocked.Exchange(ref receivedDrawQueued, 1) == 1)
+        {
+            return;
+        }
+
+        Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+        {
+            Interlocked.Exchange(ref receivedDrawQueued, 0);
+            await DrawLiveChunksAsync();
+        });
+    }
+
+    /// <summary>A new stream starts with an empty picture: called before a connection is opened.</summary>
+    private void BeginLiveStream()
+    {
+        DisposeLiveSession();
+        liveChunks.Clear();
+        Interlocked.Exchange(ref streamBytesTotal, 0);
+        liveAccepting = true;
+    }
+
+    private async Task DrawLiveChunksAsync()
+    {
+        // The first draw of a stream waits for a render of the document to end (see below). A
+        // draw that is posted in that time leaves its chunks to the one that runs.
+        if (liveDrawBusy)
+        {
+            return;
+        }
+
+        liveDrawBusy = true;
+
+        try
+        {
+            while (liveAccepting && !liveChunks.IsEmpty)
+            {
+                var session = liveSession ??= CreateLiveSession();
+
+                while (liveChunks.TryDequeue(out var chunk))
+                {
+                    session.Append(chunk);
+                }
+
+                // The decoder has the bytes: the copy that the endpoint keeps is not needed.
+                _network.ClearReceivedBuffer();
+                _webSocket.ClearReceivedBuffer();
+
+                session.Paint();
+
+                if (session.Format == null)
+                {
+                    // Too few bytes to tell the system type (NAPLPS, Telidon or Prodigy): nothing to show yet.
+                    continue;
+                }
+
+                if (!ReferenceEquals(loadedFile, session.Format))
+                {
+                    await AdoptLiveFormatAsync(session);
+                }
+
+                if (ReferenceEquals(liveSession, session))
+                {
+                    PresentLiveFrame(session);
+                }
+            }
+        }
+        catch (System.Exception ex)
+        {
+            // The session cannot go on after a fault: the next chunk starts a new picture.
+            NetworkStatus = $"Network: draw error — {ex.Message}";
+            DisposeLiveSession();
+        }
+        finally
+        {
+            liveDrawBusy = false;
+        }
+    }
+
+    private NAPLPS.NaplpsStreamSession CreateLiveSession()
+    {
+        var (width, height) = GetSize();
+
+        var session = new NAPLPS.NaplpsStreamSession(width, height, prodigy: false)
+        {
+            PaletteAnimation = IsPaletteAnimationActive
+        };
+
+        liveBlinkTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(LiveBlinkMilliseconds) };
+        liveBlinkTimer.Tick += (_, _) => TickLiveBlink();
+        liveBlinkTimer.Start();
+
+        return session;
+    }
+
+    /// <summary>
+    /// The page of the session becomes the page of the app, so that Save and Export work on the
+    /// live picture. The draw context of the document that was open goes: the session draws now.
+    /// </summary>
+    private async Task AdoptLiveFormatAsync(NAPLPS.NaplpsStreamSession session)
+    {
+        StopBlinkTimer();
+        renderCancellationToken?.Cancel();
+
+        // A play of the document that was open ends before its draw context is disposed.
+        await renderLock.WaitAsync();
+
+        try
+        {
+            drawContext?.Dispose();
+            drawContext = null;
+        }
+        finally
+        {
+            renderLock.Release();
+        }
+
+        if (!ReferenceEquals(liveSession, session) || session.Format == null)
+        {
+            return;
+        }
+
+        loadedFile = session.Format;
+        IsFileLoaded = true;
+        IsEditorMode = false;
+        NotifyFileDiagnostics();
+    }
+
+    private void PresentLiveFrame(NAPLPS.NaplpsStreamSession session)
+    {
+        int size = session.Width * session.Height * 4;
+
+        if (liveFrame == null || liveFrame.Length != size)
+        {
+            liveFrame = new byte[size];
+        }
+
+        session.CopyFramebufferTo(liveFrame);
+        CanvasImage = Extensions.ToBitmap(liveFrame, session.Width, session.Height);
+    }
+
+    private void TickLiveBlink()
+    {
+        if (liveSession is not { } session || liveDrawBusy)
+        {
+            return;
+        }
+
+        try
+        {
+            if (session.HasBlink && session.TickBlink(LiveBlinkMilliseconds))
+            {
+                PresentLiveFrame(session);
+            }
+        }
+        catch (System.Exception ex)
+        {
+            NetworkStatus = $"Network: draw error — {ex.Message}";
+            DisposeLiveSession();
+        }
+    }
+
+    private void DisposeLiveSession()
+    {
+        liveBlinkTimer?.Stop();
+        liveBlinkTimer = null;
+
+        liveSession?.Dispose();
+        liveSession = null;
+        liveFrame = null;
+    }
+
+    /// <summary>
+    /// The stream closed. The picture that it drew stays as a document: the commands of the session
+    /// are written to bytes and read again as a page, once, so that the frame buttons, the editor
+    /// and the other document features work on it as on a file.
+    /// </summary>
+    private void EndLiveStream()
+    {
+        liveAccepting = false;
+
+        var session = liveSession;
+
+        if (session == null)
+        {
+            liveChunks.Clear();
+            return;
+        }
+
+        byte[]? page = null;
+
+        try
+        {
+            while (liveChunks.TryDequeue(out var chunk))
+            {
+                session.Append(chunk);
+            }
+
+            // The stream is over: a command that ran to the last byte is complete.
+            session.Flush();
+
+            if (session.Format != null && ReferenceEquals(loadedFile, session.Format))
+            {
+                page = session.Format.ToBytes();
+            }
+        }
+        catch (System.Exception ex)
+        {
+            NetworkStatus = $"Network: draw error — {ex.Message}";
+        }
+
+        DisposeLiveSession();
+
+        if (page is { Length: > 0 })
+        {
+            loadedFile = NaplpsFormat.FromBytes(page);
+            BuildDrawContext();
+            _ = UpdateCanvas();
+        }
+    }
+
+    #endregion
+
     /// <summary>1 while a draw of received bytes waits for the UI thread.</summary>
     private int receivedDrawQueued;
 
     private void RenderReceivedBytes(NAPLPS.Networking.NaplpsEndpoint endpoint)
     {
-        // A stream gives many small chunks. Each draw takes the whole buffer, so one draw that
-        // waits covers every chunk that arrives until it runs: no second one is queued.
+        // A document that the listener receives. Each draw takes the whole buffer, so one draw
+        // that waits covers every chunk that arrives until it runs: no second one is queued.
         if (Interlocked.Exchange(ref receivedDrawQueued, 1) == 1)
         {
             return;

@@ -80,10 +80,10 @@
 					<i:Icon Value="fa-solid fa-rotate-right" FontSize="16"/>
 				</Button>
 				<Border Width="1" Margin="4,4" Background="Gray" Opacity="0.5"/>
-				<Button Command="{Binding ZoomInCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Zoom In" Padding="6">
+				<Button Command="{Binding ZoomInCommand}" IsEnabled="{Binding IsPageWorkAvailable}" ToolTip.Tip="Zoom In" Padding="6">
 					<i:Icon Value="fa-solid fa-magnifying-glass-plus" FontSize="16"/>
 				</Button>
-				<Button Command="{Binding ZoomOutCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Zoom Out" Padding="6">
+				<Button Command="{Binding ZoomOutCommand}" IsEnabled="{Binding IsPageWorkAvailable}" ToolTip.Tip="Zoom Out" Padding="6">
 					<i:Icon Value="fa-solid fa-magnifying-glass-minus" FontSize="16"/>
 				</Button>
 				<Button Command="{Binding FitToWindowCommand}" IsEnabled="{Binding IsFileLoaded}" ToolTip.Tip="Fit to Window" Padding="6">
