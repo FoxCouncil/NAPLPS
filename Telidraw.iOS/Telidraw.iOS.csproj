@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
-		<TargetFramework>net10.0-ios</TargetFramework>
+		<!-- The iOS SDK version is named. Without it the build takes the newest iOS pack of the
+		     workload, and "dotnet workload install ios" brings a newer one in time (27.3 on
+		     2026-12-17). A pack for a newer iOS than the SDK of the installed Xcode fails in the
+		     linker with MT4162 ("not available in iOS 26.5"). Raise this together with Xcode. -->
+		<TargetFramework>net10.0-ios26.0</TargetFramework>
 		<OutputType>Exe</OutputType>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>

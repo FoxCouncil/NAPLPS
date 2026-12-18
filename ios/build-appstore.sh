@@ -62,7 +62,7 @@ echo "== publish $BUNDLE_ID (build ${BUILD_NUMBER:-1}) with profile '$PROFILE_NA
   ${BUILD_NUMBER:+-p:BUILD_NUMBER="$BUILD_NUMBER"} \
   --nologo
 
-IPA="$(ls -t "$ROOT"/Telidraw.iOS/bin/Release/net10.0-ios/ios-arm64/publish/*.ipa | head -1)"
+IPA="$(ls -t "$ROOT"/Telidraw.iOS/bin/Release/net10.0-ios26.0/ios-arm64/publish/*.ipa | head -1)"
 mkdir -p "$OUT"
 cp "$IPA" "$OUT/Telidraw.ipa"
 echo "built: $OUT/Telidraw.ipa"
