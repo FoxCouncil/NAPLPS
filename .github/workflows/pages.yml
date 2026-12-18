@@ -74,11 +74,21 @@ jobs:
           --history "${{ inputs.history || '5' }}"
 
       # The whole editor, compiled to WebAssembly, served at /editor/ next to the gallery.
+      # The workload name follows the newest SDK on the runner, not the SDK that setup-dotnet adds.
+      # Under a .NET 10 SDK the tools of a net10.0 target are "wasm-tools". Under a later SDK that
+      # name is the tools of the later target, and net10.0 needs "wasm-tools-net10". With the wrong
+      # one the publish still passes, but libSkiaSharp is not linked in and the editor stops at start.
       - name: Install wasm-tools workload
-        run: dotnet workload install wasm-tools
+        run: |
+          if [ "$(dotnet --version | cut -d. -f1)" = "10" ]; then
+            dotnet workload install wasm-tools
+          else
+            dotnet workload install wasm-tools-net10
+          fi
 
+      # WasmBuildNative makes the publish fail, not pass, when the native link cannot be done.
       - name: Publish editor (WASM)
-        run: dotnet publish Telidraw.Browser/Telidraw.Browser.csproj -c Release -o "$RUNNER_TEMP/editor-publish"
+        run: dotnet publish Telidraw.Browser/Telidraw.Browser.csproj -c Release -o "$RUNNER_TEMP/editor-publish" -p:WasmBuildNative=true
 
       - name: Add editor to site
         run: |
